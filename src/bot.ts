@@ -27,6 +27,36 @@ function blocked(world: ArenaWorld, x: number, y: number): boolean {
   return at < 0 || world.solid[at] === 1 || world.cells[at] === PIT
 }
 
+/** Whether a shot from (x0, y0) to (x1, y1) clears the rock. Pits do not stop shots. */
+function lineClear(world: ArenaWorld, x0: number, y0: number, x1: number, y1: number): boolean {
+  const steps = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / (TILE / 2))
+  for (let i = 1; i < steps; i += 1) {
+    const at = tileAt(world, x0 + ((x1 - x0) * i) / steps, y0 + ((y1 - y0) * i) / steps)
+    if (at < 0 || world.solid[at] === 1) return false
+  }
+  return true
+}
+
+/**
+ * Where to point the gun to meet something moving: its place when a bullet
+ * would get there. A bullet carries the shooter's own speed, so the sum is in
+ * the shooter's frame: the target's velocity less ours.
+ */
+function leadPoint(me: Car, x: number, y: number, vx: number, vy: number, bulletSpeed: number): { x: number; y: number } {
+  const rx = x - me.rig.x
+  const ry = y - me.rig.y
+  const rvx = vx - me.rig.vx
+  const rvy = vy - me.rig.vy
+  let t = Math.hypot(rx, ry) / bulletSpeed
+  for (let i = 0; i < 3; i += 1) t = Math.min(1.2, Math.hypot(rx + rvx * t, ry + rvy * t) / bulletSpeed)
+  return { x: x + rvx * t, y: y + rvy * t }
+}
+
+/** A point to drive at, unless it is in rock or a pit: then the fallback. */
+function openOr(world: ArenaWorld, point: { x: number; y: number }, fallback: { x: number; y: number }): { x: number; y: number } {
+  return blocked(world, point.x, point.y) ? fallback : point
+}
+
 /** How far the way is clear along an angle, up to `reach`. */
 function clearance(world: ArenaWorld, car: Car, angle: number, reach: number): number {
   const c = Math.cos(angle)
@@ -87,14 +117,16 @@ export function createBot(seat: number, skill = 1): Bot {
         const onIt = objective.park && left < PAD_RADIUS
         const fight = foeD < 420 && !onIt && objective.what !== 'home' && objective.what !== 'car'
         if (!fight) {
-          goal = objective.what === 'car' && foe ? foe.rig : objective
+          // Chasing a car: drive at where it is going, not where it was.
+          goal = objective.what === 'car' && foe ? openOr(world, leadPoint(me, foe.rig.x, foe.rig.y, foe.rig.vx, foe.rig.vy, Math.max(300, speed)), foe.rig) : objective
           // Anywhere on the pad counts: brake the moment it is under the car.
           parking = objective.park && left < PAD_RADIUS * 0.8
           if (objective.park) easeTo = 40 + left * 0.5
         }
       }
       if (!goal && me.special === 'none' && foeD > 700) goal = nearest(['oil', 'bomb', 'missile', 'nitro', 'spread', 'reverse'], 1600)
-      if (!goal && foe && foe.alive) goal = foe.rig
+      // A fight: close in on its lead when the way is clear, so the gun is already on it.
+      if (!goal && foe && foe.alive) goal = foeD < 1100 && lineClear(world, rig.x, rig.y, foe.rig.x, foe.rig.y) ? openOr(world, leadPoint(me, foe.rig.x, foe.rig.y, foe.rig.vx, foe.rig.vy, rules.gunSpeed), foe.rig) : foe.rig
       if (!goal) goal = nearest(['gas', 'repair', 'spread', 'reverse', 'oil', 'bomb', 'missile', 'nitro'], Infinity)
       if (!goal) {
         wander += 1
@@ -139,14 +171,35 @@ export function createBot(seat: number, skill = 1): Bot {
 
       let fire = false
       let special = false
+      const tolerance = (me.mod === 'spread' ? 0.3 : 0.12) * skill + 0.02
+      // Shoot where a target will be, and only with a clear line to it.
+      const shootAt = (x: number, y: number, vx: number, vy: number, range: number): boolean => {
+        if (Math.hypot(x - rig.x, y - rig.y) > range) return false
+        const at = leadPoint(me, x, y, vx, vy, rules.gunSpeed)
+        if (!lineClear(world, rig.x, rig.y, at.x, at.y)) return false
+        const off = wrap(Math.atan2(at.y - rig.y, at.x - rig.x) - rig.heading)
+        if (me.mod === 'reverse' && Math.abs(off) > Math.PI - tolerance) return true
+        return Math.abs(off) < tolerance
+      }
       if (foe && foe.alive) {
         const toFoe = wrap(Math.atan2(foe.rig.y - rig.y, foe.rig.x - rig.x) - rig.heading)
-        const aimed = Math.abs(toFoe) < (me.mod === 'spread' ? 0.3 : 0.14) * skill + 0.02
-        fire = aimed && foeD < 1100
-        if (me.mod === 'reverse' && Math.abs(toFoe) > Math.PI - 0.2 && foeD < 900) fire = true
-        if (me.special === 'missile') special = Math.abs(toFoe) < 0.6 && foeD < 1300
+        const clear = lineClear(world, rig.x, rig.y, foe.rig.x, foe.rig.y)
+        fire = shootAt(foe.rig.x, foe.rig.y, foe.rig.vx, foe.rig.vy, 1100)
+        // Their tow line: a crate behind them takes the shot for the car and cuts loose.
+        if (!fire && foe.towing > 0) {
+          for (const crate of state.crates) {
+            if (crate.carrier !== foe.seat) continue
+            if (shootAt(crate.x, crate.y, crate.vx, crate.vy, 900)) fire = true
+          }
+        }
+        // Missiles steer themselves but not through rock: keep them for a clear line.
+        if (me.special === 'missile') special = clear && Math.abs(toFoe) < 0.7 && foeD < 1300
         else if (me.special === 'bomb' || me.special === 'oil') special = Math.abs(toFoe) > 2.4 && foeD < 450
-        else if (me.special === 'nitro') special = Math.abs(turn) < 0.15 && ahead >= 220 && foeD > 600 && state.tick % 30 === 0
+        else if (me.special === 'nitro') {
+          // A burst down a clear straight: to close on a car running with something of ours, or to get somewhere.
+          const chasing = objective?.what === 'car' && foeD > 350
+          special = Math.abs(turn) < 0.15 && ahead >= 220 && (chasing || foeD > 600) && state.tick % 30 === 0
+        }
       }
       // A press is an edge: let go every other tick so the next one counts.
       if (special && state.tick % 2 === 0) special = false

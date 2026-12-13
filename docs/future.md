@@ -12,11 +12,6 @@ what one player sees or hears stays outside the simulation and needs no bump.
 
 ## Playing
 
-1. **A stronger computer driver.** `src/bot.ts` now routes round rock (see
-   "Built") and refuels at half a tank, but it still drives at what it is
-   after and fires when roughly facing it. It could lead its shots, save its
-   missiles for a clear line, and shoot the other car's tow line or flag
-   carrier on purpose.
 2. **More weapons.** Ideas: a flamethrower (short cone, burns over time), mines
    that stay until driven over, a ram plate, a shield pickup, an EMP that
    stalls the other car's engine for a second. Each is a `PickupKind`, a line
@@ -46,6 +41,17 @@ Items 9 to 13 are built: see "Built".
 ## Built
 
 Moved out of the list above when they were done.
+
+- **1, a stronger computer driver** (2026-12-13). `src/bot.ts` leads its shots
+  (where the target will be when a bullet gets there, in the shooter's frame,
+  since bullets carry its speed), holds fire without a clear line through the
+  rock, keeps missiles for a clear line, shoots the crates on the other car's
+  tow line, drives at a fleeing car's lead (never into rock), and uses nitro
+  to chase a car running with its flag or crates. Against the old driver over
+  80 matches, every mode on both arenas: 41 wins, 32 losses, 7 draws; 10–4 in
+  deathmatch and 10–6 in haul, about even in collect and flag, with some 60%
+  fewer bullets fired. Going after a rich rival in collect was tried and made
+  it worse.
 
 - **3, engine sound** (2026-12-13). `src/render/engine.ts`: a voice per car in
   plain Web Audio (GameBase's sfx player only plays one-shots), a sawtooth and
