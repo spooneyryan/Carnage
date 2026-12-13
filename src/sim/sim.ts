@@ -65,11 +65,11 @@ const TAIL = CAR_SPEC.length / 2 + 4
 
 // -- what is in a match --------------------------------------------------------
 
-export type GunMod = 'none' | 'spread' | 'reverse'
-export type Special = 'none' | 'oil' | 'bomb' | 'missile' | 'nitro'
-export type PickupKind = 'gas' | 'repair' | 'spread' | 'reverse' | 'oil' | 'bomb' | 'missile' | 'nitro' | 'token'
+export type GunMod = 'none' | 'spread' | 'reverse' | 'flame'
+export type Special = 'none' | 'oil' | 'bomb' | 'missile' | 'nitro' | 'mine' | 'emp'
+export type PickupKind = 'gas' | 'repair' | 'spread' | 'reverse' | 'oil' | 'bomb' | 'missile' | 'nitro' | 'flame' | 'mine' | 'emp' | 'shield' | 'token'
 
-export const PICKUP_KINDS: readonly PickupKind[] = ['gas', 'repair', 'spread', 'reverse', 'oil', 'bomb', 'missile', 'nitro', 'token']
+export const PICKUP_KINDS: readonly PickupKind[] = ['gas', 'repair', 'spread', 'reverse', 'flame', 'oil', 'bomb', 'mine', 'missile', 'nitro', 'emp', 'shield', 'token']
 
 export interface Car {
   seat: number
@@ -84,8 +84,13 @@ export interface Car {
   alive: boolean
   /** Ticks until a wrecked car comes back. */
   respawn: number
-  /** Ticks a fresh car cannot be hurt. */
+  /** Ticks this car cannot be hurt: fresh from a respawn, or a shield picked up. */
   shield: number
+  /** Ticks left alight from a flamethrower, and whose flame it was. */
+  burning: number
+  burnBy: number
+  /** Ticks the engine stays dead from an EMP. */
+  stalled: number
   kills: number
   deaths: number
   gunCooldown: number
@@ -174,6 +179,14 @@ export interface Missile {
   owner: number
 }
 
+/** A mine: armed once `arm` runs out, it waits for the other car to drive over it. */
+export interface Mine {
+  x: number
+  y: number
+  arm: number
+  owner: number
+}
+
 export interface Bomb {
   x: number
   y: number
@@ -201,6 +214,8 @@ export interface Pickup {
 export type GameEvent =
   | { type: 'count'; n: number }
   | { type: 'shot'; seat: number; x: number; y: number; angle: number; mod: GunMod }
+  /** A gout of the flamethrower, from the nose. */
+  | { type: 'flame'; seat: number; x: number; y: number; angle: number }
   | { type: 'hit'; seat: number; by: number; x: number; y: number; damage: number }
   | { type: 'wall'; seat: number; x: number; y: number; speed: number }
   | { type: 'crash'; x: number; y: number; speed: number }
@@ -246,6 +261,7 @@ export interface Dynamic extends RandomState {
   bullets: Bullet[]
   missiles: Missile[]
   bombs: Bomb[]
+  mines: Mine[]
   slicks: Slick[]
   pickups: Pickup[]
   tokenTimer: number
@@ -309,6 +325,7 @@ export function createMatch(seed: number, setup: MatchSetupLike, world?: ArenaWo
     bullets: [],
     missiles: [],
     bombs: [],
+    mines: [],
     slicks: [],
     pickups: [],
     tokenTimer: Math.round(rules.tokenEvery * TPS),
@@ -347,6 +364,9 @@ export function createMatch(seed: number, setup: MatchSetupLike, world?: ArenaWo
       scoreTicks: 0,
       towing: 0,
       carryDamage: 0,
+      burning: 0,
+      burnBy: -1,
+      stalled: 0,
     })
   }
   if (mode === 'flag') {
@@ -397,6 +417,7 @@ export function step(state: State, inputs: readonly Input[]): void {
   moveBullets(state)
   moveMissiles(state)
   tickBombs(state)
+  tickMines(state)
   tickSlicks(state)
   collectPickups(state)
   spawnPickups(state)
@@ -417,6 +438,11 @@ function driveCar(state: State, car: Car, input: Input): void {
   }
   const rig = car.rig
   if (car.shield > 0) car.shield -= 1
+  // Alight: armour goes in small bites, credited to whoever lit it.
+  if (car.burning > 0) {
+    car.burning -= 1
+    if (car.burning % BURN_BEAT === 0) hurt(state, car, (rules.flameDamage * BURN_BEAT) / TPS, car.burnBy, rig.x, rig.y)
+  }
   if (car.gunCooldown > 0) car.gunCooldown -= 1
   if (car.specialCooldown > 0) car.specialCooldown -= 1
   if (car.spinGuard > 0) car.spinGuard -= 1
@@ -445,6 +471,12 @@ function driveCar(state: State, car: Car, input: Input): void {
   CONTROL.handbrake = held(input, HANDBRAKE)
   CONTROL.pace = (car.nitroTicks > 0 ? rules.nitroBoost : 1) * loadPace(state, car) * (onFumes ? FUMES_PACE : 1)
   if (car.nitroTicks > 0) car.nitroTicks -= 1
+  // An EMP kills the engine outright for a moment: no drive, no nitro.
+  if (car.stalled > 0) {
+    car.stalled -= 1
+    CONTROL.throttle = 0
+    CONTROL.pace = loadPace(state, car)
+  }
   car.throttle = CONTROL.throttle
 
   const working = CONTROL.throttle > 0 || (CONTROL.brake > 0 && forward <= 5)
@@ -700,6 +732,14 @@ const BOMB_TRIGGER = 90
 const MISSILE_SPEED = 1000
 const MISSILE_TURN = 3.2
 const MISSILE_LIFE = Math.round(3.2 * TPS)
+const FLAME_BEAT = 4
+const FLAME_CONE = 0.4
+const BURN_BEAT = 6
+const MINE_ARM = TPS
+const MINE_REACH = 10
+const MINE_BLAST = 105
+/** Mines lying at once, both cars together; the oldest goes when another is laid. */
+const MAX_MINES = 10
 
 function addBullet(state: State, car: Car, angle: number, back: boolean): void {
   const rig = car.rig
@@ -716,7 +756,43 @@ function addBullet(state: State, car: Car, angle: number, back: boolean): void {
   })
 }
 
+/** Whether nothing solid lies on the straight line between two points. */
+function lineOpen(world: ArenaWorld, x0: number, y0: number, x1: number, y1: number): boolean {
+  const steps = Math.ceil(hypot(x1 - x0, y1 - y0) / (TILE / 2))
+  for (let i = 1; i < steps; i += 1) if (solidAt(world, x0 + ((x1 - x0) * i) / steps, y0 + ((y1 - y0) * i) / steps)) return false
+  return true
+}
+
+/** The flamethrower: a short cone ahead that sets alight whatever it reaches round no rock. */
+function fireFlame(state: State, car: Car): void {
+  const { rules, tune } = state
+  const rig = car.rig
+  car.gunCooldown = FLAME_BEAT
+  for (const other of state.cars) {
+    if (!other.alive || other.seat === car.seat || other.shield > 0) continue
+    const dx = other.rig.x - rig.x
+    const dy = other.rig.y - rig.y
+    const d = hypot(dx, dy)
+    if (d > rules.flameRange + tune.radius) continue
+    const off = normalizeAngle(atan2(dy, dx) - rig.heading)
+    // Inside the cone, or nose to door: close enough the flame cannot miss.
+    if (Math.abs(off) > FLAME_CONE && d > tune.reach + tune.radius) continue
+    if (!lineOpen(state.world, rig.x, rig.y, other.rig.x, other.rig.y)) continue
+    other.burning = Math.max(other.burning, Math.round(rules.burnSeconds * TPS))
+    other.burnBy = car.seat
+    other.lastHitBy = car.seat
+    other.lastHitTick = state.tick
+  }
+  const c = cos(rig.heading)
+  const s = sin(rig.heading)
+  state.events.push({ type: 'flame', seat: car.seat, x: rig.x + c * NOSE, y: rig.y + s * NOSE, angle: rig.heading })
+}
+
 function fireGun(state: State, car: Car): void {
+  if (car.mod === 'flame') {
+    fireFlame(state, car)
+    return
+  }
   const heading = car.rig.heading
   car.gunCooldown = Math.round(state.rules.gunCooldown)
   if (car.mod === 'spread') {
@@ -746,6 +822,19 @@ function useSpecial(state: State, car: Car): void {
   } else if (kind === 'nitro') {
     car.nitroTicks = Math.round(state.rules.nitroSeconds * TPS)
     car.specialCooldown = car.nitroTicks
+  } else if (kind === 'mine') {
+    if (state.mines.length >= MAX_MINES) state.mines.shift()
+    state.mines.push({ x: rig.x - c * (TAIL + 22), y: rig.y - s * (TAIL + 22), arm: MINE_ARM, owner: car.seat })
+    car.specialCooldown = Math.round(0.5 * TPS)
+  } else if (kind === 'emp') {
+    // Everyone else in reach stalls, shield or no: it is the engine, not the armour.
+    for (const other of state.cars) {
+      if (!other.alive || other.seat === car.seat) continue
+      if (hypot(other.rig.x - rig.x, other.rig.y - rig.y) > state.rules.empRadius) continue
+      other.stalled = Math.round(state.rules.empSeconds * TPS)
+      other.nitroTicks = 0
+    }
+    car.specialCooldown = Math.round(0.8 * TPS)
   }
   state.events.push({ type: 'special', seat: car.seat, kind, x: rig.x, y: rig.y })
   car.charges -= 1
@@ -858,6 +947,26 @@ function tickBombs(state: State): void {
   list.length = kept
 }
 
+function tickMines(state: State): void {
+  const list = state.mines
+  let kept = 0
+  for (let i = 0; i < list.length; i += 1) {
+    const mine = list[i]!
+    if (mine.arm > 0) mine.arm -= 1
+    let go = false
+    if (mine.arm === 0) {
+      for (const car of state.cars) if (car.alive && car.seat !== mine.owner && inCar(state, car, mine.x, mine.y, MINE_REACH)) go = true
+    }
+    if (go) {
+      explode(state, mine.x, mine.y, MINE_BLAST, state.rules.mineDamage, mine.owner, 'small')
+      continue
+    }
+    list[kept] = mine
+    kept += 1
+  }
+  list.length = kept
+}
+
 function tickSlicks(state: State): void {
   const list = state.slicks
   let kept = 0
@@ -916,10 +1025,10 @@ function hurt(state: State, car: Car, damage: number, by: number, x: number, y: 
 const PICKUP_REACH = 54
 
 const POWER_TABLE: ReadonlyArray<[PickupKind, number]> = [
-  ['spread', 18], ['reverse', 13], ['oil', 15], ['bomb', 13], ['missile', 11], ['nitro', 16], ['repair', 14],
+  ['spread', 18], ['reverse', 13], ['flame', 12], ['oil', 15], ['bomb', 13], ['mine', 12], ['missile', 11], ['nitro', 16], ['emp', 8], ['shield', 9], ['repair', 14],
 ]
 const SHRINE_TABLE: ReadonlyArray<[PickupKind, number]> = [
-  ['missile', 30], ['bomb', 24], ['spread', 16], ['nitro', 14], ['repair', 16],
+  ['missile', 30], ['bomb', 24], ['spread', 16], ['flame', 12], ['nitro', 14], ['shield', 10], ['repair', 16],
 ]
 
 function pickFrom(state: State, table: ReadonlyArray<[PickupKind, number]>): PickupKind {
@@ -1109,13 +1218,18 @@ function grant(state: State, car: Car, kind: PickupKind, rules: Rules): boolean 
       car.score += 1
       checkWin(state)
       return true
+    case 'shield':
+      car.shield = Math.max(car.shield, Math.round(rules.shieldSeconds * TPS))
+      car.burning = 0
+      return true
     case 'spread':
     case 'reverse':
+    case 'flame':
       car.mod = kind
       car.modTicks = Math.round(rules.modSeconds * TPS)
       return true
     default: {
-      const charges = kind === 'oil' ? rules.oilCharges : kind === 'bomb' ? rules.bombCharges : kind === 'missile' ? rules.missileCharges : rules.nitroCharges
+      const charges = kind === 'oil' ? rules.oilCharges : kind === 'bomb' ? rules.bombCharges : kind === 'missile' ? rules.missileCharges : kind === 'mine' ? rules.mineCharges : kind === 'emp' ? rules.empCharges : rules.nitroCharges
       // The same again tops up; something new replaces what is held.
       car.charges = car.special === kind ? Math.min(car.charges + charges, charges * 2) : charges
       car.special = kind
@@ -1632,6 +1746,9 @@ function respawnCar(state: State, car: Car): void {
   car.gunCooldown = 0
   car.spinGuard = 0
   car.carryDamage = 0
+  car.burning = 0
+  car.burnBy = -1
+  car.stalled = 0
   state.events.push({ type: 'respawn', seat: car.seat })
 }
 
@@ -1719,6 +1836,7 @@ export function snapshot(state: State): Snap {
     bullets: state.bullets,
     missiles: state.missiles,
     bombs: state.bombs,
+    mines: state.mines,
     slicks: state.slicks,
     pickups: state.pickups,
     tokenTimer: state.tokenTimer,
@@ -1746,6 +1864,12 @@ export function fingerprint(state: State): number {
   h = mixInt(h, state.bullets.length)
   h = mixInt(h, state.missiles.length)
   h = mixInt(h, state.bombs.length)
+  h = mixInt(h, state.mines.length)
+  for (const mine of state.mines) {
+    h = mixFloat(h, mine.x)
+    h = mixFloat(h, mine.y)
+    h = mixInt(h, mine.arm)
+  }
   h = mixInt(h, state.slicks.length)
   h = mixInt(h, state.pickups.length)
   h = mixInt(h, state.nextId)
@@ -1762,6 +1886,9 @@ export function fingerprint(state: State): number {
     h = mixInt(h, car.score)
     h = mixInt(h, car.scoreTicks)
     h = mixInt(h, car.towing)
+    h = mixInt(h, car.burning)
+    h = mixInt(h, car.stalled)
+    h = mixInt(h, car.shield)
     h = mixInt(h, car.name.length)
     for (let i = 0; i < car.name.length; i += 1) h = mixInt(h, car.name.charCodeAt(i))
   }

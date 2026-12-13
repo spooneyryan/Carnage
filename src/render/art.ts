@@ -139,6 +139,10 @@ export const PICKUP_LABELS: Record<PickupKind, string> = {
   bomb: 'Bomb',
   missile: 'Missile',
   nitro: 'Nitro',
+  flame: 'Flamethrower',
+  mine: 'Mines',
+  emp: 'EMP',
+  shield: 'Shield',
   token: 'Token',
 }
 
@@ -151,6 +155,10 @@ const GLOW: Record<PickupKind, string> = {
   bomb: '#ff8c3c',
   missile: '#ff8c3c',
   nitro: '#4cc8ff',
+  flame: '#ff6a1c',
+  mine: '#ff8c3c',
+  emp: '#7ad8ff',
+  shield: '#9fe8ff',
   token: '#ffcf3c',
 }
 
@@ -299,6 +307,65 @@ export function drawPickupIcon(ctx: CanvasRenderingContext2D, kind: PickupKind):
       ctx.fill()
       break
     }
+    case 'flame': {
+      // A nozzle and its tongue of fire.
+      ctx.fillStyle = '#6b6f75'
+      ctx.fillRect(-12, -3, 12, 6)
+      ctx.fillStyle = '#ff6a1c'
+      ctx.beginPath()
+      ctx.moveTo(0, -4)
+      ctx.quadraticCurveTo(10, -11, 13, 0)
+      ctx.quadraticCurveTo(10, 11, 0, 4)
+      ctx.closePath()
+      ctx.fill()
+      ctx.fillStyle = '#ffd04a'
+      ctx.beginPath()
+      ctx.moveTo(1, -2)
+      ctx.quadraticCurveTo(7, -5, 9, 0)
+      ctx.quadraticCurveTo(7, 5, 1, 2)
+      ctx.closePath()
+      ctx.fill()
+      break
+    }
+    case 'mine': {
+      drawMine(ctx, true, 0)
+      break
+    }
+    case 'emp': {
+      // A spark in two rings.
+      ctx.strokeStyle = '#7ad8ff'
+      ctx.lineWidth = 2
+      for (const r of [6, 11]) {
+        ctx.beginPath()
+        ctx.arc(0, 0, r, 0, Math.PI * 2)
+        ctx.stroke()
+      }
+      ctx.fillStyle = '#e9f7ff'
+      ctx.beginPath()
+      ctx.moveTo(-1, -6)
+      ctx.lineTo(3, -1)
+      ctx.lineTo(0, -1)
+      ctx.lineTo(2, 6)
+      ctx.lineTo(-3, 0)
+      ctx.lineTo(0, 0)
+      ctx.closePath()
+      ctx.fill()
+      break
+    }
+    case 'shield': {
+      ctx.fillStyle = '#2f6f8f'
+      ctx.strokeStyle = '#9fe8ff'
+      ctx.lineWidth = 2
+      ctx.beginPath()
+      ctx.moveTo(0, -12)
+      ctx.lineTo(10, -7)
+      ctx.quadraticCurveTo(9, 7, 0, 12)
+      ctx.quadraticCurveTo(-9, 7, -10, -7)
+      ctx.closePath()
+      ctx.fill()
+      ctx.stroke()
+      break
+    }
     case 'token': {
       // A gold coin with a star struck in it.
       ctx.fillStyle = '#e9b52c'
@@ -323,6 +390,28 @@ export function drawPickupIcon(ctx: CanvasRenderingContext2D, kind: PickupKind):
       break
     }
   }
+}
+
+/** A mine at the origin, about 22 across; armed ones blink in their owner's colour (or orange for the icon). */
+export function drawMine(ctx: CanvasRenderingContext2D, armed: boolean, time: number, owner = -1): void {
+  ctx.fillStyle = '#2a2a2a'
+  ctx.beginPath()
+  ctx.arc(0, 0, 10, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.strokeStyle = '#6b6f75'
+  ctx.lineWidth = 2
+  for (let i = 0; i < 6; i += 1) {
+    const a = (i * Math.PI) / 3
+    ctx.beginPath()
+    ctx.moveTo(Math.cos(a) * 9, Math.sin(a) * 9)
+    ctx.lineTo(Math.cos(a) * 13, Math.sin(a) * 13)
+    ctx.stroke()
+  }
+  const on = !armed || Math.floor(time * 3) % 2 === 0
+  ctx.fillStyle = armed ? (on ? (owner >= 0 ? LIVERIES[owner % 2]! : '#ff8c3c') : '#552') : '#777'
+  ctx.beginPath()
+  ctx.arc(0, 0, 4, 0, Math.PI * 2)
+  ctx.fill()
 }
 
 // -- the other ways to win ----------------------------------------------------------

@@ -12,11 +12,7 @@ what one player sees or hears stays outside the simulation and needs no bump.
 
 ## Playing
 
-2. **More weapons.** Ideas: a flamethrower (short cone, burns over time), mines
-   that stay until driven over, a ram plate, a shield pickup, an EMP that
-   stalls the other car's engine for a second. Each is a `PickupKind`, a line
-   in the pickup tables in `sim.ts`, an icon in `render/art.ts`, a sound slot
-   and a rules entry.
+Items 1 to 4 are built: see "Built".
 
 ## Online
 
@@ -41,6 +37,18 @@ Items 9 to 13 are built: see "Built".
 ## Built
 
 Moved out of the list above when they were done.
+
+- **2, more weapons** (2026-12-13; RULES_VERSION 5). Four pickups, each a
+  `PickupKind`, a line in the pickup tables, an icon, a sound slot (flame,
+  mine, emp) and rules: the **flamethrower** (a gun mod: a 0.4 rad cone to
+  `flameRange` round no rock, setting `car.burning`, which bites
+  `flameDamage` a second in sixths, credited to `burnBy`), **mines** (a
+  special: `state.mines`, armed after a second, set off only by the other car,
+  ten on the ground at most), the **EMP** (a special: `car.stalled` ticks of no
+  throttle and no nitro for every other car within `empRadius`, shield or not)
+  and the **shield** (taken at once: `car.shield`, the respawn guard, for
+  `shieldSeconds`, and it puts out a fire). The computer uses all four. The
+  ram plate from the list was left out.
 
 - **1, a stronger computer driver** (2026-12-13). `src/bot.ts` leads its shots
   (where the target will be when a bullet gets there, in the shooter's frame,

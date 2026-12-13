@@ -414,6 +414,10 @@ function buildHelp(): void {
     bomb: 'Drop it behind you; it goes off when the other car comes near, or after four seconds.',
     missile: 'Fire it ahead; it steers itself at the other car.',
     nitro: 'A burst of speed.',
+    flame: 'Your gun becomes a flamethrower, for a while: short reach, and whatever it touches burns on.',
+    mine: 'Drop them behind you. Each waits, armed, until the other car drives over it.',
+    emp: 'A pulse that kills the other car\'s engine for a moment, if it is near enough.',
+    shield: 'Nothing hurts you for a few seconds, and it puts out a fire.',
     token: 'Collect mode: one point. A wrecked car spills some of its tokens.',
   }
   for (const kind of PICKUP_KINDS) {

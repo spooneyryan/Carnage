@@ -124,10 +124,10 @@ export function createBot(seat: number, skill = 1): Bot {
           if (objective.park) easeTo = 40 + left * 0.5
         }
       }
-      if (!goal && me.special === 'none' && foeD > 700) goal = nearest(['oil', 'bomb', 'missile', 'nitro', 'spread', 'reverse'], 1600)
+      if (!goal && me.special === 'none' && foeD > 700) goal = nearest(['oil', 'bomb', 'mine', 'missile', 'nitro', 'emp', 'spread', 'reverse', 'flame', 'shield'], 1600)
       // A fight: close in on its lead when the way is clear, so the gun is already on it.
       if (!goal && foe && foe.alive) goal = foeD < 1100 && lineClear(world, rig.x, rig.y, foe.rig.x, foe.rig.y) ? openOr(world, leadPoint(me, foe.rig.x, foe.rig.y, foe.rig.vx, foe.rig.vy, rules.gunSpeed), foe.rig) : foe.rig
-      if (!goal) goal = nearest(['gas', 'repair', 'spread', 'reverse', 'oil', 'bomb', 'missile', 'nitro'], Infinity)
+      if (!goal) goal = nearest(['gas', 'repair', 'spread', 'reverse', 'flame', 'oil', 'bomb', 'mine', 'missile', 'nitro', 'emp', 'shield'], Infinity)
       if (!goal) {
         wander += 1
         goal = { x: world.width / 2 + Math.cos(wander / 200) * world.width * 0.3, y: world.height / 2 + Math.sin(wander / 260) * world.height * 0.3 }
@@ -184,7 +184,9 @@ export function createBot(seat: number, skill = 1): Bot {
       if (foe && foe.alive) {
         const toFoe = wrap(Math.atan2(foe.rig.y - rig.y, foe.rig.x - rig.x) - rig.heading)
         const clear = lineClear(world, rig.x, rig.y, foe.rig.x, foe.rig.y)
-        fire = shootAt(foe.rig.x, foe.rig.y, foe.rig.vx, foe.rig.vy, 1100)
+        // The flamethrower: only up close, roughly at them, round no rock.
+        if (me.mod === 'flame') fire = clear && foeD < rules.flameRange + 30 && Math.abs(toFoe) < 0.45
+        else fire = shootAt(foe.rig.x, foe.rig.y, foe.rig.vx, foe.rig.vy, 1100)
         // Their tow line: a crate behind them takes the shot for the car and cuts loose.
         if (!fire && foe.towing > 0) {
           for (const crate of state.crates) {
@@ -195,6 +197,10 @@ export function createBot(seat: number, skill = 1): Bot {
         // Missiles steer themselves but not through rock: keep them for a clear line.
         if (me.special === 'missile') special = clear && Math.abs(toFoe) < 0.7 && foeD < 1300
         else if (me.special === 'bomb' || me.special === 'oil') special = Math.abs(toFoe) > 2.4 && foeD < 450
+        // Mines wait, so lay them freely: with the other car anywhere behind, every few seconds on the move, by a pad.
+        else if (me.special === 'mine') special = (Math.abs(toFoe) > 1.6 && foeD < 1000) || (speed > 200 && foeD < 1600 && state.tick % 240 === 1) || (objective !== null && objective.park && Math.hypot(objective.x - rig.x, objective.y - rig.y) < PAD_RADIUS * 1.5 && state.tick % 90 === 1)
+        // An EMP: when they are in reach, and best when they are chasing or running with something.
+        else if (me.special === 'emp') special = foeD < rules.empRadius * 0.85 && (foe.nitroTicks > 0 || foe.towing > 0 || objective?.what === 'car' || foeD < rules.empRadius * 0.5)
         else if (me.special === 'nitro') {
           // A burst down a clear straight: to close on a car running with something of ours, or to get somewhere.
           const chasing = objective?.what === 'car' && foeD > 350

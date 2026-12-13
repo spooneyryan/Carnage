@@ -13,7 +13,7 @@ import { createViewCamera, type ViewCamera } from '@ccllc/arcade/render'
 import type { SpriteAsset } from '@ccllc/arcade/sprite'
 import { BASE_RADIUS, PAD_RADIUS, TILE, TPS, objectiveFor, type Car, type GameEvent, type Objective, type PickupKind, type State } from '../sim/index.js'
 import type { Workshop } from '../store.js'
-import { LIVERIES, PICKUP_LABELS, drawBase, drawCar, drawCrate, drawFlag, drawPad, drawPickup } from './art.js'
+import { LIVERIES, PICKUP_LABELS, drawBase, drawCar, drawCrate, drawFlag, drawMine, drawPad, drawPickup } from './art.js'
 import { createEffects, type Effects } from './effects.js'
 import { createEngineSound } from './engine.js'
 import { createSounds, type Sounds } from './sounds.js'
@@ -92,6 +92,9 @@ export function createRenderer(): Renderer {
   const cameras = new Map<number, ViewCamera>()
   /** Seats whose camera has been put on its car once; the first frame snaps rather than eases. */
   const placed = new Set<number>()
+  /** EMP rings spreading out, in world units, and when each flame last made a sound. */
+  const pulses: { x: number; y: number; r: number; age: number; seat: number }[] = []
+  const flameHeard = [0, 0]
   /** Each seat's view zoom from the keys and the wheel, as a factor of the Display zoom. */
   const look = new Map<number, number>()
   /** The shake preference, as of the last frame drawn: off means no kick at all. */
@@ -185,6 +188,7 @@ export function createRenderer(): Renderer {
         cur[car.seat] = pose(car)
       }
       engine.hush()
+      pulses.length = 0
       cameras.clear()
       placed.clear()
       look.clear()
@@ -206,6 +210,20 @@ export function createRenderer(): Renderer {
           case 'count':
             sounds.play('count', event.n === 0 ? 1 : 0.6)
             break
+          case 'flame': {
+            const c = Math.cos(event.angle)
+            const s = Math.sin(event.angle)
+            for (let i = 0; i < 5; i += 1) {
+              const a = event.angle + (Math.random() - 0.5) * 0.7
+              const v = 320 + Math.random() * 260
+              effects.puff(event.x + c * 8, event.y + s * 8, 'fire', Math.cos(a) * v + c * 40, Math.sin(a) * v + s * 40, 7 + Math.random() * 5)
+            }
+            if (time - (flameHeard[event.seat] ?? 0) > 0.14) {
+              flameHeard[event.seat] = time
+              sounds.play('flame', mine(event.seat) ? 0.7 : loudness(views, state, event.x, event.y) * 0.6)
+            }
+            break
+          }
           case 'shot': {
             const volume = mine(event.seat) ? 0.8 : loudness(views, state, event.x, event.y) * 0.7
             sounds.play(event.mod === 'spread' ? 'spread' : 'gun', volume)
@@ -258,7 +276,8 @@ export function createRenderer(): Renderer {
             break
           }
           case 'special': {
-            const slot = event.kind === 'missile' ? 'missile' : event.kind === 'bomb' ? 'bomb' : event.kind === 'oil' ? 'oil' : 'nitro'
+            const slot = event.kind === 'missile' ? 'missile' : event.kind === 'bomb' ? 'bomb' : event.kind === 'oil' ? 'oil' : event.kind === 'mine' ? 'mine' : event.kind === 'emp' ? 'emp' : 'nitro'
+            if (event.kind === 'emp') pulses.push({ x: event.x, y: event.y, r: state.rules.empRadius, age: 0, seat: event.seat })
             sounds.play(slot, mine(event.seat) ? 0.9 : loudness(views, state, event.x, event.y))
             break
           }
@@ -349,7 +368,12 @@ export function createRenderer(): Renderer {
         if (share < 0.45 && Math.random() < dt * (share < 0.2 ? 40 : 14)) effects.puff(rig.x + c * 14, rig.y + s * 14, 'smoke', 0, 0, 7)
         if (share < 0.2 && Math.random() < dt * 25) effects.puff(rig.x + c * 14, rig.y + s * 14, 'fire', 0, 0, 5)
         if (car.throttle > 0 && Math.random() < dt * 10) effects.puff(rig.x - c * 36, rig.y - s * 36, 'smoke', -c * 40, -s * 40, 4)
+        // Alight: flames all over it. Stalled: blue sparks off the engine.
+        if (car.burning > 0 && Math.random() < dt * 45) effects.puff(rig.x + (Math.random() - 0.5) * 50, rig.y + (Math.random() - 0.5) * 40, 'fire', 0, -30, 6 + Math.random() * 5)
+        if (car.stalled > 0 && Math.random() < dt * 20) effects.sparks(rig.x + c * 14, rig.y + s * 14, 2, '#7ad8ff')
       }
+      for (const pulse of pulses) pulse.age += dt
+      while (pulses.length > 0 && pulses[0]!.age > 0.6) pulses.shift()
 
       const budget = { paints: 3 }
       for (const view of views) {
@@ -445,6 +469,21 @@ export function createRenderer(): Renderer {
           ctx.translate(pickup.x, pickup.y + Math.sin(t * 3 + pickup.id) * 3)
           drawPickup(ctx, pickup.kind, t + pickup.id, pickup.shrine, workshop?.pickups[pickup.kind])
           ctx.restore()
+        }
+        for (const m of state.mines) {
+          if (!visible(m.x, m.y, 30)) continue
+          ctx.save()
+          ctx.translate(m.x, m.y)
+          drawMine(ctx, m.arm === 0, t, m.owner)
+          ctx.restore()
+        }
+        for (const pulse of pulses) {
+          const share = pulse.age / 0.6
+          ctx.strokeStyle = `rgba(122, 216, 255, ${(1 - share) * 0.8})`
+          ctx.lineWidth = 6 * (1 - share) + 1
+          ctx.beginPath()
+          ctx.arc(pulse.x, pulse.y, pulse.r * Math.min(1, share * 1.4), 0, Math.PI * 2)
+          ctx.stroke()
         }
         for (const bomb of state.bombs) {
           if (!visible(bomb.x, bomb.y, 40)) continue

@@ -97,20 +97,24 @@ anywhere at all:
 |---|---|
 | Spread shot | the gun fires five ways, for twelve seconds |
 | Reverse shot | the gun fires forwards and backwards, for twelve seconds |
+| Flamethrower | the gun becomes a short cone of fire, for twelve seconds; whatever it touches burns on for a second and a half |
 | Oil slick | three slicks to drop behind you; a car that drives into one spins |
 | Bomb | two bombs to drop behind you; each goes off when the other car comes near, or after four seconds |
+| Mines | three mines to drop behind you; each arms after a second and waits, for ever, until the other car drives over it |
 | Missile | two missiles that steer themselves at the other car |
 | Nitro | three bursts of speed |
+| EMP | one pulse that kills the engine of the other car, if it is within reach, for a second and a half |
+| Shield | nothing hurts you for five seconds, and it puts out a fire |
 | Repair | mends 40 armour |
 | Gas | 45% of a tank |
 
-Oil, bombs, missiles and nitro are the **special**: one kind at a time, used
+Oil, bombs, mines, missiles, nitro and the EMP are the **special**: one kind at a time, used
 with its own key. Picking up the same kind again adds charges; a different
 kind replaces it. A pickup you have no use for (gas with a full tank) stays
 where it is for the other car.
 
 **Shrines** are the rich spots, at the end of the narrow way into the hill.
-They hold missiles, bombs and the spread shot more often than anywhere else,
+They hold missiles, bombs, the spread shot, the flamethrower and shields more often than anywhere else,
 and fill again after they are emptied.
 
 Ramming hurts too, both ways, in proportion to how hard you hit.

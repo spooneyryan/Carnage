@@ -382,3 +382,105 @@ test('names are snapshotted and fingerprinted', async () => {
   for (let t = 0; t < 4; t += 1) step(state, [nameBits('Kat', t), 0])
   assert.notEqual(fingerprint(state), named)
 })
+
+/** Two cars on an open field, nothing spawning, car 0 at (3000, 2000) facing +x. */
+function field(rules = {}) {
+  const state = quiet(buildMatch(6, normalizeSetup({ arena: blankArena('Open', 150, 100), rules })))
+  Object.assign(state.cars[0].rig, { x: 3000, y: 2000, heading: 0, vx: 0, vy: 0, w: 0 })
+  Object.assign(state.cars[1].rig, { x: 5600, y: 3600, heading: Math.PI, vx: 0, vy: 0, w: 0 })
+  state.cars[0].shield = 0
+  state.cars[1].shield = 0
+  return state
+}
+
+test('a mine waits, armed, for the other car only', () => {
+  const state = field()
+  const [me, foe] = state.cars
+  me.special = 'mine'
+  me.charges = 2
+  step(state, [keys({ special: true }), 0])
+  assert.equal(state.mines.length, 1)
+  assert.equal(me.charges, 1)
+  assert.equal(state.mines[0].arm, TPS - 1)
+  assert.ok(state.mines[0].x < me.rig.x, 'dropped behind')
+  // Its owner can sit on it.
+  state.mines[0].arm = 0
+  Object.assign(state.mines[0], { x: me.rig.x, y: me.rig.y })
+  step(state, [0, 0])
+  assert.equal(state.mines.length, 1)
+  // The other car sets it off.
+  Object.assign(state.mines[0], { x: foe.rig.x, y: foe.rig.y })
+  const hp = foe.hp
+  step(state, [0, 0])
+  const events = drainEvents(state)
+  assert.equal(state.mines.length, 0)
+  assert.ok(foe.hp < hp - 30, `hurt: ${hp} to ${foe.hp}`)
+  assert.ok(events.some((e) => e.type === 'boom'))
+})
+
+test('the flamethrower sets the car ahead alight, and the fire burns on', () => {
+  const state = field({ flameDamage: 16, burnSeconds: 1.5 })
+  const [me, foe] = state.cars
+  me.mod = 'flame'
+  me.modTicks = 10 * TPS
+  Object.assign(foe.rig, { x: 3180, y: 2000 })
+  step(state, [keys({ fire: true }), 0])
+  assert.ok(foe.burning > 0, 'alight')
+  assert.equal(foe.burnBy, 0)
+  assert.ok(drainEvents(state).some((e) => e.type === 'flame'))
+  const hp = foe.hp
+  for (let t = 0; t < 2 * TPS; t += 1) step(state, [0, 0])
+  assert.equal(foe.burning, 0)
+  assert.ok(Math.abs(hp - foe.hp - 24) < 3, `burned about 24: ${hp - foe.hp}`)
+  // Out of reach, or behind, nothing catches.
+  Object.assign(foe.rig, { x: 2700, y: 2000 })
+  step(state, [keys({ fire: true }), 0])
+  assert.equal(foe.burning, 0)
+})
+
+test('an EMP stalls a car in reach: no drive while it lasts', () => {
+  const state = field({ empSeconds: 1.5, empRadius: 450 })
+  const [me, foe] = state.cars
+  me.special = 'emp'
+  me.charges = 1
+  Object.assign(foe.rig, { x: 3300, y: 2000 })
+  step(state, [keys({ special: true }), 0])
+  // Set, and the stalled car has already sat out this tick of it.
+  assert.equal(foe.stalled, Math.round(1.5 * TPS) - 1)
+  assert.equal(me.special, 'none')
+  for (let t = 0; t < TPS; t += 1) step(state, [0, keys({ gas: true })])
+  assert.equal(foe.throttle, 0)
+  assert.ok(Math.hypot(foe.rig.vx, foe.rig.vy) < 5, 'still stopped')
+  for (let t = 0; t < TPS; t += 1) step(state, [0, keys({ gas: true })])
+  assert.equal(foe.throttle, 1)
+})
+
+test('a shield picked up keeps all harm off for its time, and puts out a fire', async () => {
+  const state = field({ shieldSeconds: 5 })
+  const [me] = state.cars
+  me.burning = 60
+  state.pickups.push({ id: 999, kind: 'shield', x: me.rig.x, y: me.rig.y, spot: -1, shrine: false })
+  step(state, [0, 0])
+  assert.equal(state.pickups.length, 0)
+  assert.equal(me.burning, 0)
+  assert.ok(me.shield > 4 * TPS)
+  state.mines.push({ x: me.rig.x, y: me.rig.y, arm: 0, owner: 1 })
+  const hp = me.hp
+  step(state, [0, 0])
+  assert.equal(me.hp, hp)
+})
+
+test('mines, fires and stalls are snapshotted and fingerprinted', () => {
+  const state = field()
+  state.mines.push({ x: 100, y: 200, arm: 30, owner: 0 })
+  state.cars[1].burning = 40
+  state.cars[1].stalled = 20
+  const snap = snapshot(state)
+  const before = fingerprint(state)
+  state.mines[0].x = 300
+  assert.notEqual(fingerprint(state), before)
+  restore(state, snap)
+  assert.equal(fingerprint(state), before)
+  state.cars[1].stalled = 19
+  assert.notEqual(fingerprint(state), before)
+})

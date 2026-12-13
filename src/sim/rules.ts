@@ -9,7 +9,7 @@
 // the pairing token: two builds that disagree about the rules refuse to pair
 // rather than desync.
 
-export const RULES_VERSION = 4
+export const RULES_VERSION = 5
 
 export interface RuleSpec {
   key: keyof Rules
@@ -55,6 +55,15 @@ export interface Rules {
   nitroSeconds: number
   nitroBoost: number
   ramDamage: number
+  flameDamage: number
+  flameRange: number
+  burnSeconds: number
+  mineCharges: number
+  mineDamage: number
+  shieldSeconds: number
+  empCharges: number
+  empSeconds: number
+  empRadius: number
   carSpeed: number
   carGrip: number
   collectToWin: number
@@ -110,6 +119,15 @@ export const RULE_SPECS: readonly RuleSpec[] = [
   { key: 'nitroSeconds', label: 'A burst lasts', group: 'Weapons', min: 0.5, max: 5, step: 0.1, default: 1.6, unit: 's' },
   { key: 'nitroBoost', label: 'Nitro power', group: 'Weapons', min: 1.1, max: 3, step: 0.05, default: 1.7, unit: '×' },
   { key: 'ramDamage', label: 'Ramming damage', group: 'Weapons', min: 0, max: 3, step: 0.1, default: 1, unit: '×' },
+  { key: 'flameDamage', label: 'Burning hurts', group: 'Weapons', min: 1, max: 60, step: 1, default: 16, unit: '/s', help: 'A car the flamethrower catches burns for a while, losing this much armour a second.' },
+  { key: 'flameRange', label: 'Flamethrower reach', group: 'Weapons', min: 100, max: 500, step: 10, default: 270, unit: 'px' },
+  { key: 'burnSeconds', label: 'A fire burns', group: 'Weapons', min: 0.5, max: 6, step: 0.5, default: 1.5, unit: 's' },
+  { key: 'mineCharges', label: 'Mines', group: 'Weapons', min: 1, max: 10, step: 1, default: 3 },
+  { key: 'mineDamage', label: 'Mine damage', group: 'Weapons', min: 5, max: 200, step: 5, default: 45, help: 'A mine waits where it was dropped until the other car drives over it.' },
+  { key: 'shieldSeconds', label: 'A shield lasts', group: 'Weapons', min: 1, max: 15, step: 0.5, default: 5, unit: 's' },
+  { key: 'empCharges', label: 'EMP pulses', group: 'Weapons', min: 1, max: 5, step: 1, default: 1 },
+  { key: 'empSeconds', label: 'An EMP stalls for', group: 'Weapons', min: 0.5, max: 5, step: 0.5, default: 1.5, unit: 's' },
+  { key: 'empRadius', label: 'EMP reach', group: 'Weapons', min: 150, max: 1000, step: 25, default: 450, unit: 'px' },
 
   { key: 'carSpeed', label: 'Car top speed', group: 'Cars', min: 0.5, max: 2, step: 0.05, default: 1, unit: '×' },
   { key: 'carGrip', label: 'Car grip', group: 'Cars', min: 0.4, max: 2, step: 0.05, default: 1, unit: '×' },

@@ -21,6 +21,9 @@ export const DEFAULT_SOUNDS: Record<SoundSlot, [string, number]> = {
   lowfuel: ['Blip', 14],
   empty: ['Buzzer', 2],
   cough: ['Explosion', 13],
+  flame: ['Explosion', 21],
+  mine: ['Blip', 9],
+  emp: ['Powerup', 15],
   crash: ['Hit', 10],
   count: ['Blip', 1],
   score: ['Powerup', 7],
@@ -42,6 +45,9 @@ export const SOUND_LABELS: Record<SoundSlot, string> = {
   lowfuel: 'Low on gas',
   empty: 'Tank empty, on fumes',
   cough: 'Engine coughs',
+  flame: 'Flamethrower',
+  mine: 'Mine dropped',
+  emp: 'EMP pulse',
   crash: 'Cars collide',
   count: 'Countdown',
   score: 'Scored',
@@ -55,6 +61,7 @@ export function defaultSound(slot: SoundSlot): SfxDefinition {
   if (slot === 'gun') return normalizeSfx({ ...sound, volume: Math.min(sound.volume ?? 0.5, 0.35) })
   // A backfire, not a blast: short and soft.
   if (slot === 'cough') return normalizeSfx({ ...sound, volume: Math.min(sound.volume ?? 0.5, 0.3) })
+  if (slot === 'flame') return normalizeSfx({ ...sound, volume: Math.min(sound.volume ?? 0.5, 0.22) })
   return sound
 }
 
