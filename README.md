@@ -200,6 +200,35 @@ the page hosts the relay too.
 A **private** game stays out of the public list and gives a four-letter code
 to read out; the other player types it into **Join**.
 
+## Where it is published
+
+**Play it at <https://carnage.azurewebsites.net/>.** The source is at
+<https://github.com/spooneyryan/Carnage>.
+
+An Azure App Service, `carnage` in `max12charact_group`, on the
+`max12charact-servplan` B1 plan the other .NET games share: Linux,
+`DOTNETCORE|10.0`, HTTPS only, WebSockets and Always On switched on (the
+relay keeps matches in memory, so an app that unloads when idle would drop
+them), started with `dotnet Host.dll`. `/health/relay` shows the relay's
+counters, and its log is on (`az webapp log tail -g max12charact_group -n
+carnage`).
+
+There is no pipeline, because the build needs the GameBase clone beside this
+folder. To publish again, from this folder:
+
+1. `npm run build` and `npm test`.
+2. `dotnet publish host -c Release -o <payload folder>`. The build put the
+   game in `host/wwwroot`, so it rides along.
+3. Zip the *contents* of that folder with forward-slash paths (Linux reads
+   the zip): `tar.exe -a -cf payload.zip -C <payload folder> *` with the
+   `tar.exe` from `System32`, not GNU tar.
+4. `az webapp deploy -g max12charact_group -n carnage --type zip
+   --src-path payload.zip --clean true --restart true`.
+5. Check <https://carnage.azurewebsites.net/health/relay> answers.
+
+Players on an older tab must reload after a deploy that moves
+`RULES_VERSION`, or the two builds will not pair.
+
 ## How it is built
 
 | | |

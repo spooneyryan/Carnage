@@ -36,6 +36,11 @@ app.Use(async (ctx, next) =>
 
 app.UseDefaultFiles();
 app.UseStaticFiles();
+// Routing after the static files, not before (where WebApplication puts it
+// unless told): otherwise the fallback below is chosen for /editor/ before
+// UseDefaultFiles can turn it into /editor/index.html, and every page's
+// folder address serves the game instead.
+app.UseRouting();
 app.MapFallbackToFile("index.html");
 
 Console.WriteLine("Carnage: http://localhost:5123  (open two windows)");
