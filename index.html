@@ -15,33 +15,59 @@
       <output id="net" hidden></output>
       <button id="fullscreen" class="corner" type="button" title="Full screen (F11)">⛶</button>
 
-      <section id="menu" class="screen">
-        <div class="panel menu-panel">
-          <h1 class="logo">CARNAGE</h1>
-          <p class="tagline">Two cars. One big arena. Not enough gas.</p>
-          <div class="match-fields">
-            <label class="field arena-field">
-              <span>Arena</span>
-              <select id="arena-select"></select>
-            </label>
-            <label class="field arena-field">
-              <span>Mode</span>
-              <select id="mode-select"></select>
-            </label>
+      <!-- Behind the title and the menu: the poster, blurred and dark, under a paper card. -->
+      <div id="backdrop" aria-hidden="true"></div>
+
+      <section id="title" class="screen paper-screen" hidden>
+        <button type="button" id="title-card" class="poster" aria-label="Carnage. Press Enter to start.">
+          <span class="poster-art">
+            <img class="poster-img" src="./src/art/poster.webp" alt="" width="1024" height="833" draggable="false" />
+            <span class="poster-shine"></span>
+            <span class="impact" id="impact"><span class="impact-glow"></span></span>
+            <span class="dust"></span>
+            <span class="press"><span class="press-text" data-touch="Tap to start">Press Enter</span></span>
+          </span>
+          <span class="poster-flash"></span>
+        </button>
+      </section>
+
+      <section id="menu" class="screen paper-screen" hidden>
+        <div class="card menu-card">
+          <div class="menu-left">
+            <h1 class="menu-logo"><img src="./src/art/logo.webp" alt="Carnage" width="482" height="175" draggable="false" /><span class="logo-shine"></span></h1>
+            <p class="tagline">Two cars. One big arena. Not enough gas.</p>
+            <nav class="choices" aria-label="Play">
+              <button type="button" class="choice" data-go="local"><span class="choice-text">Two players</span></button>
+              <button type="button" class="choice" data-go="cpu"><span class="choice-text">VS computer</span></button>
+              <button type="button" class="choice" data-go="host"><span class="choice-text">Host online</span></button>
+              <button type="button" class="choice" data-go="join"><span class="choice-text">Join online</span></button>
+            </nav>
           </div>
-          <p id="mode-summary" class="mode-summary"></p>
-          <div class="menu-buttons">
-            <button type="button" class="big" data-go="local">Two players · one keyboard</button>
-            <button type="button" class="big" data-go="cpu">Against the computer</button>
-            <button type="button" class="big" data-go="host">Host an online game</button>
-            <button type="button" class="big" data-go="join">Join an online game</button>
+          <div class="menu-right">
+            <div class="arena-window" id="arena-window">
+              <canvas id="arena-preview" aria-label="The chosen arena, with two computer cars at it"></canvas>
+              <span class="arena-wipe"></span>
+            </div>
+            <div class="picker" data-for="arena-select">
+              <button type="button" class="picker-arrow prev" data-step="-1" aria-label="Previous arena"></button>
+              <span class="picker-label"><span class="picker-text" id="arena-label" aria-live="polite"></span></span>
+              <button type="button" class="picker-arrow next" data-step="1" aria-label="Next arena"></button>
+              <select id="arena-select" class="sr-only" tabindex="-1" aria-label="Arena"></select>
+            </div>
+            <div class="picker" data-for="mode-select">
+              <button type="button" class="picker-arrow prev" data-step="-1" aria-label="Previous mode"></button>
+              <span class="picker-label"><span class="picker-text" id="mode-label" aria-live="polite"></span></span>
+              <button type="button" class="picker-arrow next" data-step="1" aria-label="Next mode"></button>
+              <select id="mode-select" class="sr-only" tabindex="-1" aria-label="Mode"></select>
+            </div>
+            <p id="mode-summary" class="mode-summary"></p>
           </div>
-          <div class="menu-tools">
-            <a class="tool" href="./editor/">Arena editor</a>
-            <a class="tool" href="./workshop/">Workshop</a>
-            <button type="button" class="tool" data-go="settings">Settings</button>
-            <button type="button" class="tool" data-go="help">How to play</button>
-          </div>
+          <footer class="menu-links">
+            <a class="link" href="./editor/">Arena editor</a><span class="slash" aria-hidden="true">/</span>
+            <a class="link" href="./workshop/">Workshop</a><span class="slash" aria-hidden="true">/</span>
+            <button type="button" class="link" data-go="settings">Settings</button><span class="slash" aria-hidden="true">/</span>
+            <button type="button" class="link" data-go="help">How to play</button>
+          </footer>
           <p class="fineprint">Built on GameBase · <a href="./demos/">the feature demos</a></p>
         </div>
       </section>

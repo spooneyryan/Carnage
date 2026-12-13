@@ -249,9 +249,54 @@ export function createTerrain(world: ArenaWorld): Terrain {
     },
   })
 
+  // Far out (the whole-arena view, the menu's arena box) every chunk is on
+  // screen at once, more than the layer keeps, so it would paint the same
+  // chunks over and over. Instead: one small picture of the whole arena,
+  // painted once a few chunks a frame, the minimap's colours until then.
+  const farScale = Math.min(0.25, 2048 / (Math.max(world.cols, world.rows) * TILE))
+  let far: HTMLCanvasElement | null = null
+  let farCtx: CanvasRenderingContext2D | null = null
+  const farTodo: number[] = []
+  const across = Math.ceil(world.cols / CHUNK_TILES)
+
+  function farPicture(): HTMLCanvasElement {
+    if (far) return far
+    far = document.createElement('canvas')
+    far.width = Math.max(1, Math.round(world.cols * TILE * farScale))
+    far.height = Math.max(1, Math.round(world.rows * TILE * farScale))
+    farCtx = far.getContext('2d')!
+    farCtx.drawImage(map, 0, 0, far.width, far.height)
+    for (let i = across * Math.ceil(world.rows / CHUNK_TILES) - 1; i >= 0; i -= 1) farTodo.push(i)
+    return far
+  }
+
+  function paintFar(budget: { paints: number }): void {
+    while (farTodo.length > 0 && budget.paints > 0 && farCtx) {
+      const id = farTodo.pop()!
+      const x = (id % across) * CHUNK
+      const y = Math.floor(id / across) * CHUNK
+      farCtx.save()
+      farCtx.setTransform(farScale, 0, 0, farScale, 0, 0)
+      farCtx.beginPath()
+      farCtx.rect(x, y, CHUNK, CHUNK)
+      farCtx.clip()
+      paintChunk(farCtx, x, y, CHUNK)
+      farCtx.restore()
+      budget.paints -= 1
+    }
+  }
+
   return {
     map,
     draw(ctx, x0, y0, x1, y1, budget) {
+      // Device pixels per world pixel, as the camera has set ctx.
+      const t = ctx.getTransform()
+      if (Math.hypot(t.a, t.b) < farScale * 1.25) {
+        const picture = farPicture()
+        paintFar(budget)
+        ctx.drawImage(picture, 0, 0, world.cols * TILE, world.rows * TILE)
+        return
+      }
       layer.draw(ctx, x0, y0, x1, y1, budget)
     },
     warm(x, y, radius) {

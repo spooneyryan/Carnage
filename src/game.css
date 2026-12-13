@@ -5,6 +5,7 @@
  * screen uses. Colours come from the tokens; nothing below picks its own. */
 
 @import "./tokens.css";
+@import "./menu.css";
 
 * { box-sizing: border-box; }
 

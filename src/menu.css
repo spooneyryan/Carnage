@@ -1,0 +1,705 @@
+/* Carnage: the title screen and the menu.
+ *
+ * Both are paper cards on a dark backdrop, after the artwork in
+ * art/title-and-menu.webp. The title is the poster itself
+ * (src/art/poster.webp) with live parts laid over it: the Press Enter
+ * plaque, sparks where the cars meet, dust, a shine across the logo. The
+ * menu is drawn here: brush strokes are small SVGs, the paper is CSS, and the
+ * arena box is a canvas the computer cars race in (main.ts draws it).
+ *
+ * Motion: each screen plays its entrance whenever it is shown (display:none
+ * to grid restarts a CSS animation); hovers and focus move the brush fills.
+ * prefers-reduced-motion keeps the look and drops the movement. */
+
+:root {
+  --paper: #f6d8ab;
+  --paper-deep: #e9c48f;
+  --paper-ink: #1d1916;
+  --brush-red: #d1281d;
+  --brush-red-deep: #a81a12;
+  --display: "Bahnschrift", "Arial Narrow", "Arial Black", system-ui, sans-serif;
+
+  /* Brush strokes, stretched to any box. Grit punches small holes in them. */
+  --grit: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .32 0 0 0 0 .2 0 0 0 0 .1 0 0 0 .55 -.12'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+  --brush-fill: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 60' preserveAspectRatio='none'%3E%3Cpath fill='black' d='M10 7 L120 4 L250 6 L392 2 L384 12 L397 19 L387 27 L399 36 L389 45 L396 52 L380 58 L260 56 L120 59 L6 57 L15 50 L1 44 L11 36 L0 28 L9 20 L2 12 Z'/%3E%3Cpath fill='black' opacity='.7' d='M0 4 L60 3 L58 5 L2 6 Z M330 58 L400 57 L398 60 L332 60 Z M20 59 L90 58 L88 60 Z'/%3E%3C/svg%3E");
+  --brush-outline: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 60' preserveAspectRatio='none'%3E%3Cg fill='none' stroke='%231d1916' stroke-linecap='round' vector-effect='non-scaling-stroke'%3E%3Cpath stroke-width='2.6' vector-effect='non-scaling-stroke' d='M8 6 L200 4 L393 3 L390 30 L388 56 L200 57 L5 58 L6 30 Z'/%3E%3Cpath stroke-width='1.4' opacity='.8' vector-effect='non-scaling-stroke' d='M2 10 L130 8 L398 7 M396 1 L393 40 L391 59 M398 54 L210 53 L1 55 M10 60 L8 22 L4 2'/%3E%3C/g%3E%3C/svg%3E");
+  --brush-bar: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 50' preserveAspectRatio='none'%3E%3Cpath fill='black' d='M14 6 L200 3 L386 5 L394 12 L386 17 L400 24 L388 31 L397 38 L384 46 L200 47 L12 45 L4 39 L13 33 L0 26 L11 19 L3 12 Z'/%3E%3Cpath fill='black' opacity='.6' d='M0 9 L40 8 L38 10 Z M360 47 L400 48 L396 50 L362 49 Z M372 2 L398 3 L394 5 Z'/%3E%3C/svg%3E");
+  --brush-line: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 8' preserveAspectRatio='none'%3E%3Cpath fill='black' d='M0 3 L120 2 L260 3 L400 1 L398 6 L250 6 L110 7 L2 6 Z'/%3E%3C/svg%3E");
+}
+
+.sr-only {
+  position: absolute !important;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* -- the backdrop ------------------------------------------------------------ */
+
+#backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 9;
+  overflow: hidden;
+  background: #0d0907;
+  display: none;
+}
+body[data-screen="title"] #backdrop,
+body[data-screen="menu"] #backdrop { display: block; }
+#backdrop::before {
+  content: "";
+  position: absolute;
+  inset: -6%;
+  background: url("./art/poster.webp") center 62% / cover no-repeat;
+  filter: blur(16px) brightness(0.36) saturate(1.15);
+  animation: backdrop-drift 38s ease-in-out infinite alternate;
+}
+#backdrop::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse at 50% 55%, transparent 35%, rgba(5, 3, 2, 0.75) 100%),
+    var(--grit);
+  opacity: 0.9;
+}
+@keyframes backdrop-drift {
+  from { transform: scale(1.02) translate(0, 0); }
+  to { transform: scale(1.12) translate(-2%, 1%); }
+}
+
+.paper-screen { background: none; padding: 2vmin; overflow: hidden; }
+/* The full-screen button stays above the backdrop. */
+body[data-screen="title"] .corner,
+body[data-screen="menu"] .corner { z-index: 12; }
+
+/* -- paper ------------------------------------------------------------------- */
+
+.card {
+  position: relative;
+  color: var(--paper-ink);
+  background:
+    var(--grit),
+    radial-gradient(ellipse at 18% 22%, rgba(160, 100, 40, 0.12), transparent 40%),
+    radial-gradient(ellipse at 82% 78%, rgba(150, 90, 40, 0.14), transparent 45%),
+    radial-gradient(ellipse at 60% 10%, rgba(255, 245, 225, 0.35), transparent 50%),
+    var(--paper);
+  box-shadow:
+    inset 0 0 70px rgba(120, 66, 22, 0.38),
+    inset 0 0 6px rgba(90, 50, 20, 0.5),
+    0 30px 70px rgba(0, 0, 0, 0.7),
+    0 6px 14px rgba(0, 0, 0, 0.5);
+}
+
+/* -- the title --------------------------------------------------------------------- */
+
+.poster {
+  /* Reset the game's button look: this button is the whole poster. */
+  all: unset;
+  position: relative;
+  display: block;
+  width: min(96vw, calc(96vh * 1024 / 833), 1180px);
+  aspect-ratio: 1024 / 833;
+  cursor: pointer;
+  overflow: hidden;
+  box-shadow: 0 34px 80px rgba(0, 0, 0, 0.75), 0 8px 18px rgba(0, 0, 0, 0.5), inset 0 0 0 1px rgba(60, 30, 10, 0.4);
+  background: var(--paper);
+  animation: poster-in 900ms cubic-bezier(0.2, 0.8, 0.25, 1) both;
+}
+.poster:focus-visible { outline: 3px solid var(--brush-red); outline-offset: 6px; }
+
+.poster-art {
+  position: absolute;
+  inset: 0;
+  display: block;
+  transform-origin: 56% 67%;
+  animation: poster-breathe 22s ease-in-out 1s infinite alternate;
+}
+.poster-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  user-select: none;
+}
+.poster::after {
+  /* The paper's burnt edge, over the picture. */
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  box-shadow: inset 0 0 60px rgba(90, 45, 15, 0.45);
+}
+
+/* A shine runs across the painted logo now and then, masked to its letters. */
+.poster-shine {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: calc(100% * 340 / 833);
+  -webkit-mask: url("./art/poster-logo-mask.webp") 0 0 / 100% 100% no-repeat;
+  mask: url("./art/poster-logo-mask.webp") 0 0 / 100% 100% no-repeat;
+  background: linear-gradient(100deg, transparent 42%, rgba(255, 236, 190, 0.85) 50%, transparent 58%) 0 0 / 300% 100% no-repeat;
+  mix-blend-mode: screen;
+  animation: shine 7s ease-in-out 1.4s infinite;
+}
+
+/* Where the two cars meet. */
+.impact {
+  position: absolute;
+  left: 56.2%;
+  top: 67.4%;
+  width: 0;
+  height: 0;
+}
+.impact-glow {
+  position: absolute;
+  left: -7vmin;
+  top: -7vmin;
+  width: 14vmin;
+  height: 14vmin;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 252, 220, 0.95) 0%, rgba(255, 190, 60, 0.55) 22%, rgba(255, 110, 20, 0.15) 48%, transparent 70%);
+  mix-blend-mode: screen;
+  animation: glow-flicker 1.7s steps(1) infinite, glow-burst 700ms ease-out 0.55s both;
+}
+.spark {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: calc(var(--len, 14) * 0.1vmin);
+  height: 0.28vmin;
+  min-height: 1.5px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, rgba(255, 255, 235, 1), rgba(255, 180, 60, 0.9) 60%, transparent);
+  transform-origin: 0 50%;
+  mix-blend-mode: screen;
+  opacity: 0;
+  animation: spark var(--dur, 900ms) cubic-bezier(0.1, 0.7, 0.3, 1) var(--delay, 0ms) infinite;
+}
+
+/* Dust drifting low across the quarry floor. */
+.dust {
+  position: absolute;
+  left: -10%;
+  right: -10%;
+  top: 52%;
+  bottom: 0;
+  background:
+    radial-gradient(ellipse at 20% 60%, rgba(230, 150, 90, 0.35), transparent 40%),
+    radial-gradient(ellipse at 55% 75%, rgba(240, 170, 110, 0.3), transparent 42%),
+    radial-gradient(ellipse at 85% 55%, rgba(220, 140, 80, 0.3), transparent 38%);
+  mix-blend-mode: soft-light;
+  animation: dust-drift 14s ease-in-out infinite alternate;
+  pointer-events: none;
+}
+
+/* The plaque: laid exactly over the one painted into the poster. */
+.press {
+  position: absolute;
+  left: 22.6%;
+  width: 54.8%;
+  top: 85.6%;
+  height: 10.8%;
+  display: grid;
+  place-items: center;
+  -webkit-mask: var(--brush-bar) 0 0 / 100% 100% no-repeat;
+  mask: var(--brush-bar) 0 0 / 100% 100% no-repeat;
+  background: var(--grit), #191512;
+  animation: press-in 500ms cubic-bezier(0.3, 1.6, 0.5, 1) 0.95s both, press-pulse 1.6s ease-in-out 1.6s infinite;
+}
+.press-text {
+  font-family: var(--display);
+  font-weight: 700;
+  font-style: italic;
+  font-stretch: condensed;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: 5.6cqw;
+  color: #f4dfb8;
+  animation: press-glow 1.6s ease-in-out 1.6s infinite;
+}
+.poster { container-type: inline-size; }
+@media (hover: none) {
+  .press-text { font-size: 0; }
+  .press-text::after { content: attr(data-touch); font-size: 5.2cqw; }
+}
+
+.poster-flash {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 56% 67%, #fffbe8, rgba(255, 240, 200, 0.6) 40%, rgba(255, 240, 200, 0) 75%);
+  opacity: 0;
+  pointer-events: none;
+  animation: flash 650ms ease-out 0.5s both;
+}
+
+/* Leaving: the card is flung up and away. */
+#title.leaving .poster { animation: poster-out 460ms cubic-bezier(0.55, 0, 0.75, 0.25) forwards; }
+#title.leaving .poster-flash { animation: flash-quick 300ms ease-out both; }
+
+@keyframes poster-in {
+  0% { transform: translateY(-6%) scale(1.22) rotate(-2.5deg); opacity: 0; filter: blur(8px) brightness(1.6); }
+  50% { transform: translateY(0) scale(0.985) rotate(0.5deg); opacity: 1; filter: blur(0) brightness(1); }
+  58% { transform: translate(0.6%, -0.5%) scale(0.99) rotate(-0.4deg); }
+  66% { transform: translate(-0.7%, 0.5%) scale(1.005) rotate(0.3deg); }
+  74% { transform: translate(0.4%, 0.3%) rotate(-0.15deg); }
+  82% { transform: translate(-0.2%, -0.2%); }
+  100% { transform: none; }
+}
+@keyframes poster-out {
+  0% { transform: none; }
+  25% { transform: translateY(2%) scale(0.98) rotate(0.6deg); }
+  100% { transform: translateY(-120vh) rotate(-9deg) scale(0.9); }
+}
+@keyframes poster-breathe {
+  from { transform: scale(1); }
+  to { transform: scale(1.035); }
+}
+@keyframes shine {
+  0%, 62% { background-position: 150% 0; }
+  80%, 100% { background-position: -50% 0; }
+}
+@keyframes glow-flicker {
+  0% { opacity: 0.85; transform: scale(1); }
+  12% { opacity: 0.55; transform: scale(0.85); }
+  24% { opacity: 1; transform: scale(1.1); }
+  41% { opacity: 0.7; transform: scale(0.95); }
+  58% { opacity: 0.95; transform: scale(1.05); }
+  73% { opacity: 0.5; transform: scale(0.8); }
+  88% { opacity: 0.9; transform: scale(1); }
+}
+@keyframes glow-burst {
+  0% { filter: brightness(3); }
+  100% { filter: brightness(1); }
+}
+@keyframes spark {
+  0% { opacity: 1; transform: rotate(var(--angle)) translateX(0) scaleX(0.4); }
+  70% { opacity: 0.9; }
+  100% { opacity: 0; transform: rotate(var(--angle)) translateX(calc(var(--reach, 60) * 0.1vmin)) scaleX(1); }
+}
+@keyframes dust-drift {
+  from { transform: translateX(-3%); opacity: 0.6; }
+  to { transform: translateX(4%); opacity: 1; }
+}
+@keyframes press-in {
+  from { transform: scale(0.6) rotate(-4deg); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+@keyframes press-pulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.045) rotate(-0.6deg); }
+}
+@keyframes press-glow {
+  0%, 100% { color: #f4dfb8; text-shadow: none; }
+  50% { color: #fff6e2; text-shadow: 0 0 12px rgba(255, 190, 90, 0.8), 0 0 2px #fff; }
+}
+@keyframes flash {
+  0% { opacity: 0; }
+  12% { opacity: 0.9; }
+  100% { opacity: 0; }
+}
+@keyframes flash-quick {
+  0% { opacity: 0.7; }
+  100% { opacity: 0; }
+}
+
+/* -- the menu ------------------------------------------------------------------------ */
+
+.menu-card {
+  width: min(1120px, 96vw);
+  max-height: 96vh;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  overflow: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr);
+  grid-template-areas: "left right" "links links" "fine fine";
+  gap: clamp(10px, 2.2vh, 22px) clamp(18px, 3vw, 40px);
+  padding: clamp(16px, 3vh, 30px) clamp(18px, 3vw, 38px) clamp(10px, 1.6vh, 16px);
+  transform: rotate(-0.4deg);
+  animation: card-in 650ms cubic-bezier(0.2, 0.9, 0.3, 1.15) both;
+}
+.menu-left { grid-area: left; display: flex; flex-direction: column; min-width: 0; }
+.menu-right { grid-area: right; display: flex; flex-direction: column; gap: clamp(8px, 1.6vh, 14px); min-width: 0; }
+
+.menu-logo {
+  position: relative;
+  margin: 0;
+  width: min(100%, 470px);
+  animation: logo-slam 600ms cubic-bezier(0.25, 1.5, 0.5, 1) 0.18s both;
+}
+.menu-logo img { display: block; width: 100%; height: auto; user-select: none; }
+.logo-shine {
+  position: absolute;
+  inset: 0;
+  -webkit-mask: url("./art/logo.webp") 0 0 / 100% 100% no-repeat;
+  mask: url("./art/logo.webp") 0 0 / 100% 100% no-repeat;
+  background: linear-gradient(100deg, transparent 42%, rgba(255, 240, 205, 0.8) 50%, transparent 58%) 0 0 / 300% 100% no-repeat;
+  mix-blend-mode: screen;
+  animation: shine 6s ease-in-out 1.2s infinite;
+}
+.menu-card .tagline {
+  margin: 2px 0 clamp(8px, 2vh, 18px) 6px;
+  font-family: var(--display);
+  font-style: italic;
+  font-size: clamp(12px, 1.5vh, 15px);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: rgba(29, 25, 22, 0.7);
+  animation: fade-up 500ms ease-out 0.45s both;
+}
+
+/* The four ways to play: outlined strokes, the chosen one in red brush. */
+.choices { display: grid; gap: clamp(8px, 1.6vh, 14px); }
+.choice {
+  all: unset;
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: clamp(46px, 8.2vh, 74px);
+  padding: 0 24px 0 clamp(36px, 4vw, 58px);
+  cursor: pointer;
+  font-family: var(--display);
+  font-weight: 700;
+  font-style: italic;
+  font-stretch: condensed;
+  text-transform: uppercase;
+  font-size: clamp(22px, 4.6vh, 42px);
+  letter-spacing: 0.02em;
+  color: var(--paper-ink);
+  transform: rotate(-1deg);
+  transition: transform 220ms cubic-bezier(0.3, 1.5, 0.5, 1), color 160ms ease;
+  animation: choice-in 520ms cubic-bezier(0.2, 1.2, 0.4, 1) both;
+}
+.choice:nth-child(1) { animation-delay: 0.32s; }
+.choice:nth-child(2) { animation-delay: 0.39s; transform: rotate(-0.6deg); }
+.choice:nth-child(3) { animation-delay: 0.46s; transform: rotate(-1.2deg); }
+.choice:nth-child(4) { animation-delay: 0.53s; transform: rotate(-0.8deg); }
+.choice::before,
+.choice::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+/* The pencil outline... */
+.choice::before {
+  background: var(--brush-outline) 0 0 / 100% 100% no-repeat;
+  transition: opacity 160ms ease;
+}
+/* ...and the red brush that sweeps in over it. */
+.choice::after {
+  -webkit-mask: var(--brush-fill) 0 0 / 100% 100% no-repeat;
+  mask: var(--brush-fill) 0 0 / 100% 100% no-repeat;
+  background: var(--grit), linear-gradient(180deg, #dd3324, var(--brush-red) 55%, var(--brush-red-deep));
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+  transition: transform 260ms cubic-bezier(0.25, 1.2, 0.4, 1);
+  z-index: -1;
+}
+.choice-text {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45em;
+  transition: transform 240ms cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+/* The ▶ that comes in with the brush. */
+.choice-text::before {
+  content: "";
+  width: 0.62em;
+  height: 0.62em;
+  margin-left: -1.05em;
+  background: #fbe9cc;
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+  opacity: 0;
+  transform: translateX(-0.6em) scale(0.4);
+  transition: transform 260ms cubic-bezier(0.3, 1.7, 0.5, 1), opacity 140ms ease;
+}
+.choices { isolation: isolate; }
+.choice { isolation: isolate; }
+.choice.is-active { color: #fbe9cc; transform: rotate(-1.6deg) translateX(6px) scale(1.02); }
+.choice.is-active::after { transform: scaleX(1); }
+.choice.is-active::before { opacity: 0; }
+.choice.is-active .choice-text { transform: translateX(0.45em); }
+.choice.is-active .choice-text::before { opacity: 1; transform: none; }
+.choice:active { transform: rotate(-1.6deg) translateX(8px) scale(0.97); transition-duration: 60ms; }
+/* The lit brush is the focus mark. */
+.choice:focus-visible { outline: none; }
+
+/* The arena box: the computer cars are racing in it. */
+.arena-window {
+  position: relative;
+  aspect-ratio: 3 / 2;
+  max-height: 46vh;
+  border: 4px solid var(--paper-ink);
+  outline: 2px solid rgba(29, 25, 22, 0.55);
+  outline-offset: 3px;
+  background: #2a2420;
+  box-shadow: 4px 6px 0 rgba(29, 25, 22, 0.25), inset 0 0 30px rgba(0, 0, 0, 0.5);
+  transform: rotate(0.5deg);
+  overflow: hidden;
+  animation: window-in 600ms cubic-bezier(0.2, 1.3, 0.4, 1) 0.4s both;
+}
+.arena-window canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.arena-window::after {
+  /* Old print: grain and a dark rim over the live picture. */
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: var(--grit);
+  box-shadow: inset 0 0 26px rgba(0, 0, 0, 0.55);
+  opacity: 0.55;
+  mix-blend-mode: multiply;
+}
+.arena-wipe {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: var(--grit), var(--paper-deep);
+  transform: translateX(-102%);
+}
+.arena-window.swap .arena-wipe { animation: wipe 520ms cubic-bezier(0.6, 0, 0.3, 1); }
+.arena-window.swap[data-dir="prev"] .arena-wipe { animation-name: wipe-back; }
+
+/* Pickers: ◀ red label ▶ on a black brush bar. */
+.picker {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  height: clamp(40px, 6.4vh, 58px);
+  padding: 0 clamp(8px, 1.2vw, 14px);
+  background: none;
+  animation: picker-in 520ms cubic-bezier(0.2, 1.2, 0.4, 1) both;
+}
+.picker:nth-of-type(2) { animation-delay: 0.55s; }
+.picker:nth-of-type(3) { animation-delay: 0.62s; }
+.picker::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  -webkit-mask: var(--brush-bar) 0 0 / 100% 100% no-repeat;
+  mask: var(--brush-bar) 0 0 / 100% 100% no-repeat;
+  background: var(--grit), #1b1714;
+}
+.menu-right { isolation: isolate; }
+.picker-arrow {
+  all: unset;
+  width: clamp(34px, 4vw, 48px);
+  height: 100%;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.picker-arrow::before {
+  content: "";
+  width: clamp(14px, 1.8vh, 20px);
+  height: clamp(16px, 2.2vh, 24px);
+  background: #f2e2c4;
+  clip-path: polygon(100% 0, 0 50%, 100% 100%);
+  transition: transform 200ms cubic-bezier(0.3, 1.8, 0.5, 1), background-color 150ms ease;
+}
+.picker-arrow.next::before { clip-path: polygon(0 0, 100% 50%, 0 100%); }
+.picker-arrow:hover::before,
+.picker-arrow:focus-visible::before { background: #ff5a45; }
+.picker-arrow.prev:hover::before { transform: translateX(-4px) scale(1.15); }
+.picker-arrow.next:hover::before { transform: translateX(4px) scale(1.15); }
+.picker-arrow:active::before { transform: scale(0.8); }
+.picker-arrow:focus-visible { outline: 2px dashed #f2e2c4; outline-offset: -6px; }
+.picker-label {
+  position: relative;
+  height: 72%;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: var(--grit), linear-gradient(180deg, #dd3324, var(--brush-red) 60%, var(--brush-red-deep));
+  clip-path: polygon(4% 0, 100% 0, 96% 100%, 0 100%);
+}
+.picker-text {
+  display: block;
+  padding: 0 0.6em;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--display);
+  font-weight: 700;
+  font-style: italic;
+  font-stretch: condensed;
+  text-transform: uppercase;
+  font-size: clamp(17px, 3.2vh, 30px);
+  letter-spacing: 0.03em;
+  color: #fbe9cc;
+}
+.picker-text.slide-next { animation: label-next 300ms cubic-bezier(0.2, 1.3, 0.4, 1); }
+.picker-text.slide-prev { animation: label-prev 300ms cubic-bezier(0.2, 1.3, 0.4, 1); }
+
+.menu-card .mode-summary {
+  margin: 0;
+  min-height: 2.7em;
+  padding: 0 6px;
+  font-size: clamp(12px, 1.7vh, 15px);
+  line-height: 1.35;
+  color: rgba(29, 25, 22, 0.78);
+  animation: fade-up 500ms ease-out 0.7s both;
+}
+
+/* The links along the foot, under a red rule. */
+.menu-links {
+  grid-area: links;
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding-top: clamp(10px, 1.8vh, 16px);
+  animation: fade-up 500ms ease-out 0.75s both;
+}
+.menu-links::before {
+  content: "";
+  position: absolute;
+  left: -6px;
+  right: -6px;
+  top: 0;
+  height: 5px;
+  -webkit-mask: var(--brush-line) 0 0 / 100% 100% no-repeat;
+  mask: var(--brush-line) 0 0 / 100% 100% no-repeat;
+  background: var(--brush-red);
+  transform-origin: 0 50%;
+  animation: rule-in 700ms cubic-bezier(0.6, 0, 0.2, 1) 0.6s both;
+}
+.link {
+  all: unset;
+  position: relative;
+  cursor: pointer;
+  padding: 4px 2px;
+  font-family: var(--display);
+  font-weight: 700;
+  font-style: italic;
+  font-stretch: condensed;
+  text-transform: uppercase;
+  font-size: clamp(15px, 2.6vh, 26px);
+  letter-spacing: 0.02em;
+  color: var(--paper-ink);
+  transition: color 150ms ease, transform 220ms cubic-bezier(0.3, 1.8, 0.5, 1);
+}
+.link::after {
+  content: "";
+  position: absolute;
+  left: -4%;
+  right: -4%;
+  bottom: -2px;
+  height: 6px;
+  -webkit-mask: var(--brush-line) 0 0 / 100% 100% no-repeat;
+  mask: var(--brush-line) 0 0 / 100% 100% no-repeat;
+  background: var(--brush-red);
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+  transition: transform 240ms cubic-bezier(0.3, 1.2, 0.5, 1);
+}
+.link:hover, .link:focus-visible { color: var(--brush-red); transform: translateY(-2px) rotate(-1deg); }
+.link:hover::after, .link:focus-visible::after { transform: scaleX(1); }
+.link:focus-visible { outline: 2px dashed rgba(29, 25, 22, 0.5); outline-offset: 4px; }
+.slash {
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: clamp(18px, 3vh, 30px);
+  color: var(--brush-red);
+  transform: skewX(-14deg);
+}
+
+.menu-card .fineprint {
+  grid-area: fine;
+  margin: 0;
+  text-align: center;
+  font-size: 11px;
+  color: rgba(29, 25, 22, 0.55);
+}
+.menu-card .fineprint a { color: inherit; }
+
+@keyframes card-in {
+  0% { transform: translateY(70vh) rotate(5deg); }
+  70% { transform: translateY(-1.5%) rotate(-0.9deg); }
+  100% { transform: rotate(-0.4deg); }
+}
+@keyframes logo-slam {
+  0% { transform: scale(1.8) rotate(-6deg); opacity: 0; filter: blur(4px); }
+  60% { transform: scale(0.94) rotate(1deg); opacity: 1; filter: none; }
+  100% { transform: none; }
+}
+@keyframes choice-in {
+  from { opacity: 0; translate: -70px 0; }
+  to { opacity: 1; translate: 0 0; }
+}
+@keyframes window-in {
+  from { opacity: 0; scale: 0.85; rotate: 4deg; }
+  to { opacity: 1; scale: 1; rotate: 0deg; }
+}
+@keyframes picker-in {
+  from { opacity: 0; translate: 60px 0; }
+  to { opacity: 1; translate: 0 0; }
+}
+@keyframes fade-up {
+  from { opacity: 0; translate: 0 10px; }
+  to { opacity: 1; translate: 0 0; }
+}
+@keyframes rule-in {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+@keyframes wipe {
+  0% { transform: translateX(-102%); }
+  45%, 55% { transform: translateX(0); }
+  100% { transform: translateX(102%); }
+}
+@keyframes wipe-back {
+  0% { transform: translateX(102%); }
+  45%, 55% { transform: translateX(0); }
+  100% { transform: translateX(-102%); }
+}
+@keyframes label-next {
+  from { opacity: 0; transform: translateX(40%) skewX(-10deg); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes label-prev {
+  from { opacity: 0; transform: translateX(-40%) skewX(10deg); }
+  to { opacity: 1; transform: none; }
+}
+
+/* The other screens' panels come in too. */
+.screen:not(.paper-screen) > .panel { animation: panel-in 300ms cubic-bezier(0.2, 1.1, 0.4, 1) both; }
+@keyframes panel-in {
+  from { opacity: 0; transform: translateY(18px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+
+/* -- narrow and short screens ---------------------------------------------------------- */
+
+@media (max-width: 760px) {
+  .menu-card {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "left" "right" "links" "fine";
+  }
+  .menu-logo { margin: 0 auto; }
+  .menu-card .tagline { text-align: center; }
+  .menu-links { justify-content: center; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .poster, .poster-art, .poster-shine, .impact-glow, .spark, .dust, .press, .press-text, .poster-flash,
+  #backdrop::before, .menu-card, .menu-logo, .logo-shine, .choice, .menu-card .tagline, .arena-window,
+  .picker, .menu-card .mode-summary, .menu-links, .menu-links::before, .screen > .panel,
+  .picker-text, .arena-wipe {
+    animation: none !important;
+  }
+  .spark { display: none; }
+  #title.leaving .poster { opacity: 0; transition: opacity 150ms; }
+}

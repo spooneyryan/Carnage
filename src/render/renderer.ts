@@ -46,6 +46,9 @@ export interface RenderOptions {
   overview: boolean
 }
 
+/** Below this zoom a car is a few pixels long, so each also gets a marker in its colour. */
+const MARKER_ZOOM = 0.16
+
 export interface Renderer {
   readonly sounds: Sounds
   readonly effects: Effects
@@ -429,6 +432,7 @@ export function createRenderer(): Renderer {
         drawNames(ctx, state, view, (seat) => poseAt(state, seat, alpha), cx, cy, zoom)
         drawPointer(ctx, state, view, cx, cy, zoom)
         drawGoal(ctx, objectiveFor(state, view.seat), view, cx, cy, zoom, time)
+        if (zoom < MARKER_ZOOM) drawMarkers(ctx, state, view, (seat) => poseAt(state, seat, alpha), cx, cy, zoom)
       }
 
       function drawWorld(ctx: CanvasRenderingContext2D, state: State, alpha: number, t: number, x0: number, y0: number, x1: number, y1: number): void {
@@ -651,6 +655,31 @@ export function createRenderer(): Renderer {
     useOnlineArt(art) {
       onlineArt = art
     },
+  }
+}
+
+/** Far out: a dot in each car's colour, with a tick for where it points. */
+function drawMarkers(ctx: CanvasRenderingContext2D, state: State, view: View, poseOf: (seat: number) => Pose, cx: number, cy: number, zoom: number): void {
+  for (const car of state.cars) {
+    if (!car.alive) continue
+    const pose = poseOf(car.seat)
+    const x = view.x + view.w / 2 + (pose.x - cx) * zoom
+    const y = view.y + view.h / 2 + (pose.y - cy) * zoom
+    ctx.save()
+    ctx.translate(x, y)
+    ctx.rotate(pose.heading)
+    ctx.fillStyle = LIVERIES[car.seat % 2]!
+    ctx.strokeStyle = '#120e0b'
+    ctx.lineWidth = 2
+    ctx.beginPath()
+    ctx.moveTo(10, 0)
+    ctx.lineTo(-6, -6)
+    ctx.lineTo(-3, 0)
+    ctx.lineTo(-6, 6)
+    ctx.closePath()
+    ctx.fill()
+    ctx.stroke()
+    ctx.restore()
   }
 }
 

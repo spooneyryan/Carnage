@@ -71,11 +71,19 @@ const testArena = new URLSearchParams(location.search).has('test') ? readTestAre
 
 // -- screens ----------------------------------------------------------------------
 
-const screens = ['menu', 'lobby', 'settings', 'help', 'pause', 'results'] as const
+const screens = ['title', 'menu', 'lobby', 'settings', 'help', 'pause', 'results'] as const
 type Screen = (typeof screens)[number]
 
 function show(screen: Screen | null): void {
   for (const id of screens) $(id).hidden = id !== screen
+  // The title and the menu are paper cards on a backdrop (menu.css keys off this).
+  document.body.dataset.screen = screen ?? 'play'
+  if (screen === 'title') {
+    $('title').classList.remove('leaving')
+    $('title-card').focus({ preventScroll: true })
+  } else if (screen === 'menu') {
+    focusChoice(activeChoice)
+  }
   // The corner button would sit on the kill count; F11 still works in play.
   $('fullscreen').hidden = screen === null
   if (screen === null) canvas.focus({ preventScroll: true })
@@ -104,9 +112,12 @@ function fillArenas(): void {
   }
   const wanted = preferences.get('arena')
   arenaSelect.value = choices.some((c) => c.key === wanted) ? wanted : choices[0]!.key
+  relabel(arenaSelect, false)
 }
 arenaSelect.addEventListener('change', () => {
   preferences.set('arena', arenaSelect.value)
+  relabel(arenaSelect, true)
+  wipeArena()
   startAttract()
 })
 
@@ -126,9 +137,165 @@ const showModeSummary = () => {
 showModeSummary()
 modeSelect.addEventListener('change', () => {
   preferences.set('mode', modeSelect.value)
+  relabel(modeSelect, true)
   showModeSummary()
   startAttract()
 })
+
+// -- the pickers ------------------------------------------------------------------
+//
+// The menu's ◀ label ▶ bars stand in for the two selects, which stay in the
+// page (hidden) and keep doing the work: an arrow steps a select and fires
+// its change event.
+
+let pickerStep = 1
+
+function relabel(select: HTMLSelectElement, slide: boolean): void {
+  const label = $(select.id === 'arena-select' ? 'arena-label' : 'mode-label')
+  label.textContent = select.selectedOptions[0]?.textContent ?? ''
+  if (!slide) return
+  label.classList.remove('slide-next', 'slide-prev')
+  void label.offsetWidth
+  label.classList.add(pickerStep < 0 ? 'slide-prev' : 'slide-next')
+}
+
+/** Paper wipes across the arena box while the new arena loads behind it. */
+function wipeArena(): void {
+  const box = $('arena-window')
+  box.dataset.dir = pickerStep < 0 ? 'prev' : 'next'
+  box.classList.remove('swap')
+  void box.offsetWidth
+  box.classList.add('swap')
+}
+
+function stepPicker(select: HTMLSelectElement, step: number): void {
+  const count = select.options.length
+  if (count < 2) return
+  pickerStep = step
+  select.selectedIndex = (select.selectedIndex + step + count) % count
+  select.dispatchEvent(new Event('change'))
+}
+
+for (const picker of document.querySelectorAll<HTMLElement>('.picker')) {
+  const select = $<HTMLSelectElement>(picker.dataset.for!)
+  for (const arrow of picker.querySelectorAll<HTMLButtonElement>('[data-step]')) {
+    arrow.addEventListener('click', () => stepPicker(select, Number(arrow.dataset.step)))
+  }
+  picker.addEventListener('keydown', (event) => {
+    if (event.code !== 'ArrowLeft' && event.code !== 'ArrowRight') return
+    event.preventDefault()
+    stepPicker(select, event.code === 'ArrowLeft' ? -1 : 1)
+  })
+}
+
+// -- the four ways to play ----------------------------------------------------------
+//
+// One of them is always lit, as in an arcade menu: the pointer and the
+// keyboard move the same light, and Enter takes the lit one.
+
+const choices = [...document.querySelectorAll<HTMLButtonElement>('.choice')]
+let activeChoice = 0
+
+function lightChoice(index: number): void {
+  activeChoice = (index + choices.length) % choices.length
+  choices.forEach((choice, i) => choice.classList.toggle('is-active', i === activeChoice))
+}
+
+function focusChoice(index: number): void {
+  lightChoice(index)
+  choices[activeChoice]!.focus({ preventScroll: true })
+}
+
+choices.forEach((choice, i) => {
+  choice.addEventListener('pointerenter', () => focusChoice(i))
+  choice.addEventListener('focus', () => lightChoice(i))
+})
+lightChoice(0)
+
+// -- the title -------------------------------------------------------------------------
+
+const TITLE_SEEN = 'carnage.title-seen'
+const calm = window.matchMedia('(prefers-reduced-motion: reduce)')
+
+/** Once a visit: the title comes back with Esc from the menu, not on every return. */
+function titleSeen(): boolean {
+  try {
+    return sessionStorage.getItem(TITLE_SEEN) === '1'
+  } catch {
+    return false
+  }
+}
+
+let leavingTitle = false
+function leaveTitle(): void {
+  if (leavingTitle || $('title').hidden) return
+  leavingTitle = true
+  try {
+    sessionStorage.setItem(TITLE_SEEN, '1')
+  } catch {
+    // Private windows may refuse; the title just shows again next time.
+  }
+  // The first key press is what lets a browser make sound at all.
+  void renderer.sounds.resume().then(() => {
+    if (muted) return
+    renderer.sounds.setVolume(preferences.get('volume'))
+    renderer.sounds.play('crash', 0.9)
+  })
+  $('title').classList.add('leaving')
+  window.setTimeout(() => {
+    leavingTitle = false
+    show('menu')
+  }, calm.matches ? 120 : 430)
+}
+$('title-card').addEventListener('click', leaveTitle)
+
+/** Sparks off the bumpers where the two cars meet: presentation only, so Math.random is fine. */
+for (let i = 0; i < 16; i += 1) {
+  const spark = document.createElement('span')
+  spark.className = 'spark'
+  const up = Math.random() < 0.8
+  const angle = up ? -175 + Math.random() * 170 : -10 + Math.random() * 30
+  spark.style.setProperty('--angle', `${angle.toFixed(0)}deg`)
+  spark.style.setProperty('--len', (8 + Math.random() * 16).toFixed(1))
+  spark.style.setProperty('--reach', (30 + Math.random() * 90).toFixed(0))
+  spark.style.setProperty('--dur', `${(500 + Math.random() * 700).toFixed(0)}ms`)
+  spark.style.setProperty('--delay', `${(600 + Math.random() * 1400).toFixed(0)}ms`)
+  $('impact').append(spark)
+}
+
+// -- the arena box -----------------------------------------------------------------------
+//
+// While the menu is up the computer cars race in the box on the menu card,
+// the whole arena in view, instead of across the screen behind it.
+
+const previewCanvas = $<HTMLCanvasElement>('arena-preview')
+const previewCtx = previewCanvas.getContext('2d')!
+const previewSize = { w: 0, h: 0, dpr: 1 }
+new ResizeObserver((entries) => {
+  const box = entries[0]!.contentRect
+  const dpr = Math.min(2, window.devicePixelRatio || 1)
+  previewSize.w = box.width
+  previewSize.h = box.height
+  previewSize.dpr = dpr
+  previewCanvas.width = Math.max(1, Math.round(box.width * dpr))
+  previewCanvas.height = Math.max(1, Math.round(box.height * dpr))
+}).observe(previewCanvas)
+
+function drawPreview(current: State, alpha: number, dt: number): void {
+  const { w, h, dpr } = previewSize
+  if (w < 2 || h < 2) return
+  previewCtx.setTransform(dpr, 0, 0, dpr, 0, 0)
+  renderer.draw(previewCtx, current, alpha, [{ seat: 0, x: 0, y: 0, w, h }], dt, {
+    // A zoom this big always loses to the overview's fit: the whole arena.
+    zoom: 50,
+    shake: false,
+    minimap: false,
+    // The attract match makes no sound; this only keeps the master volume where it was.
+    volume: muted ? 0 : preferences.get('volume'),
+    overview: true,
+    engine: 0,
+  })
+}
 
 function chosenSetup(): MatchSetup {
   const choice = arenaChoices().find((c) => c.key === arenaSelect.value) ?? arenaChoices()[0]!
@@ -497,6 +664,31 @@ function setPaused(next: boolean): void {
 
 window.addEventListener('keydown', (event) => {
   if ((event.target as HTMLElement)?.closest?.('input, select, textarea')) return
+  if (!$('title').hidden) {
+    if (event.code === 'Enter' || event.code === 'NumpadEnter' || event.code === 'Space') {
+      event.preventDefault()
+      leaveTitle()
+    }
+    return
+  }
+  if (!$('menu').hidden) {
+    const inPicker = (event.target as HTMLElement)?.closest?.('.picker')
+    if (event.code === 'Escape') {
+      show('title')
+      return
+    }
+    if ((event.code === 'ArrowDown' || event.code === 'ArrowUp') && !inPicker) {
+      event.preventDefault()
+      focusChoice(activeChoice + (event.code === 'ArrowDown' ? 1 : -1))
+      return
+    }
+    // Enter with nothing in particular focused takes the lit choice.
+    if ((event.code === 'Enter' || event.code === 'NumpadEnter') && (event.target === document.body || event.target === canvas)) {
+      event.preventDefault()
+      choices[activeChoice]!.click()
+      return
+    }
+  }
   if (event.code === 'Escape') {
     if (mode !== 'attract' && $('results').hidden) setPaused(!paused)
     else if (!$('settings').hidden || !$('help').hidden || !$('lobby').hidden) {
@@ -527,7 +719,7 @@ window.addEventListener('keydown', (event) => {
 
 let overviewHeld = false
 const inMatch = (): boolean => mode !== 'attract' && state !== null && SCREENS.every((id) => $(id).hidden)
-const SCREENS = ['menu', 'lobby', 'settings', 'help', 'pause', 'results'] as const
+const SCREENS = ['title', 'menu', 'lobby', 'settings', 'help', 'pause', 'results'] as const
 
 function boundToDriving(code: string): boolean {
   const bindings = loadBindings()
@@ -627,6 +819,12 @@ createLoop({
       startAttract()
       return
     }
+    // On the title nothing shows of the match; on the menu it races in the arena box.
+    const onTitle = !$('title').hidden
+    const onMenu = !$('menu').hidden
+    if (mode === 'attract' && (onTitle || onMenu)) {
+      if (onMenu) drawPreview(current, blend, dt)
+    } else {
     ctx.setTransform(display.viewport.dpr, 0, 0, display.viewport.dpr, 0, 0)
     renderer.draw(ctx, current, blend, views, paused ? 0 : dt, {
       zoom: preferences.get('zoom') * (mode === 'attract' ? 0.8 : 1),
@@ -636,6 +834,7 @@ createLoop({
       overview: overviewHeld && mode !== 'attract',
       engine: preferences.get('engine'),
     })
+    }
     for (let i = 0; i < huds.length; i += 1) {
       const seat = views[i]?.seat ?? i
       huds[i]!.update(current, seat, '', mode === 'online' ? current.cars[1 - seat]?.name ?? '' : '')
@@ -706,6 +905,7 @@ if (testArena) {
   show(null)
   toast(`Test drive: ${testArena.name}. Esc, then Back to the editor, when you are done.`, 5000)
 } else {
+  relabel(modeSelect, false)
   startAttract()
-  show('menu')
+  show(titleSeen() ? 'menu' : 'title')
 }

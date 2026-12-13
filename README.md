@@ -34,8 +34,10 @@ npm install
 npm run dev
 ```
 
-Open the address Vite prints. The menu has a match between two computer
-drivers running behind it; pick an arena and one of:
+Open the address Vite prints. The title poster comes first: press Enter, or
+click it, for the menu (Esc on the menu goes back to it). On the menu two
+computer drivers race in the arena box; ◀ ▶ under it pick the arena and the
+way to win, and the arrow keys or the pointer pick one of:
 
 - **Two players · one keyboard.** The screen splits down the middle, red on
   the left, blue on the right.
@@ -293,6 +295,7 @@ Players on an older tab must reload after a deploy that moves
 | `src/sim/arena.ts`, `src/sim/arenas.ts` | the arena format and the two built-in arenas |
 | `src/bot.ts` | the computer driver |
 | `src/render/` | everything you see and hear. Reads the simulation, never changes it |
+| `src/menu.css`, `src/art/` | the title poster and the paper menu, cut from the painting in `art/title-and-menu.webp` |
 | `src/net/session.ts` | GameBase's co-op session with rollback |
 | `src/editor/` | the arena editor (`editor/index.html`) |
 | `src/workshop/` | the workshop (`workshop/index.html`) |
