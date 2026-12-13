@@ -9,7 +9,7 @@
 // the pairing token: two builds that disagree about the rules refuse to pair
 // rather than desync.
 
-export const RULES_VERSION = 2
+export const RULES_VERSION = 3
 
 export interface RuleSpec {
   key: keyof Rules
@@ -39,6 +39,7 @@ export interface Rules {
   shrineEvery: number
   respawnSeconds: number
   respawnFuel: number
+  fumesSeconds: number
   gunDamage: number
   gunCooldown: number
   gunSpeed: number
@@ -86,6 +87,7 @@ export const RULE_SPECS: readonly RuleSpec[] = [
   { key: 'canFuel', label: 'Gas can fills', group: 'Fuel', min: 5, max: 100, step: 5, default: 45, unit: '%' },
   { key: 'gasEvery', label: 'A gas can every', group: 'Fuel', min: 1, max: 30, step: 0.5, default: 4, unit: 's' },
   { key: 'maxGas', label: 'Most gas cans out', group: 'Fuel', min: 1, max: 30, step: 1, default: 7 },
+  { key: 'fumesSeconds', label: 'On fumes', group: 'Fuel', min: 0, max: 15, step: 1, default: 8, unit: 's', help: 'How long a car with an empty tank keeps going, coughing and weaker as it goes, before the engine dies. Idling burns them at a quarter of the rate.' },
   { key: 'respawnFuel', label: 'Fuel after a respawn', group: 'Fuel', min: 10, max: 100, step: 5, default: 70, unit: '%' },
 
   { key: 'powerupEvery', label: 'A weapon every', group: 'Pickups', min: 1, max: 30, step: 0.5, default: 3.5, unit: 's' },

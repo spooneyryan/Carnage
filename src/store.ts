@@ -190,7 +190,7 @@ export const saveBindings = (bindings: Bindings): void => writeJson('carnage.key
 
 // -- the workshop: car art, sounds, explosions ------------------------------------
 
-export const SOUND_SLOTS = ['gun', 'spread', 'missile', 'bomb', 'oil', 'nitro', 'boom', 'wreck', 'hit', 'pickup', 'gas', 'empty', 'crash', 'count', 'score', 'grab'] as const
+export const SOUND_SLOTS = ['gun', 'spread', 'missile', 'bomb', 'oil', 'nitro', 'boom', 'wreck', 'hit', 'pickup', 'gas', 'lowfuel', 'empty', 'cough', 'crash', 'count', 'score', 'grab'] as const
 export type SoundSlot = (typeof SOUND_SLOTS)[number]
 export const BURST_SLOTS = ['small', 'big', 'car', 'spark'] as const
 export type BurstSlot = (typeof BURST_SLOTS)[number]

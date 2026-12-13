@@ -110,11 +110,11 @@ test('nobody moves during the countdown', () => {
 })
 
 test('a car runs out of gas, rolls to a stop, and a can fills it', () => {
-  const state = quiet(buildMatch(4, normalizeSetup({ rules: { startFuel: 10, throttleBurn: 10, idleBurn: 0 } })))
+  const state = quiet(buildMatch(4, normalizeSetup({ rules: { startFuel: 10, throttleBurn: 10, idleBurn: 0, fumesSeconds: 0 } })))
   let empty = false
   for (let t = 0; t < 2 * TPS; t += 1) {
     step(state, [keys({ gas: true }), 0])
-    if (drainEvents(state).some((e) => e.type === 'empty' && e.seat === 0)) empty = true
+    if (drainEvents(state).some((e) => e.type === 'dry' && e.seat === 0)) empty = true
   }
   assert.ok(empty, 'the tank ran dry')
   assert.equal(state.cars[0].fuel, 0)
@@ -124,6 +124,75 @@ test('a car runs out of gas, rolls to a stop, and a can fills it', () => {
   state.pickups.push({ id: 999, kind: 'gas', x: rig.x, y: rig.y, spot: -1, shrine: false })
   step(state, [0, 0])
   assert.ok(state.cars[0].fuel > 40, 'the can filled the tank')
+})
+
+test('low on gas warns, an empty tank coughs along on fumes, then the engine dies', () => {
+  // An open field, circling in the middle of it, so no wall stops the car first.
+  const state = quiet(buildMatch(4, normalizeSetup({ arena: blankArena('Open', 150, 100), rules: { startFuel: 30, throttleBurn: 10, idleBurn: 0, fumesSeconds: 8 } })))
+  Object.assign(state.cars[0].rig, { x: 3000, y: 2000, heading: 0, vx: 0, vy: 0, w: 0 })
+  Object.assign(state.cars[1].rig, { x: 5600, y: 3600 })
+  const seen = []
+  let ticks = 0
+  const drive = (until) => {
+    for (let t = 0; t < 30 * TPS && !until(); t += 1) {
+      step(state, [keys({ gas: true, left: true }), 0])
+      ticks += 1
+      for (const e of drainEvents(state)) if (e.seat === 0) seen.push(e.type)
+    }
+  }
+  drive(() => seen.includes('lowfuel'))
+  assert.ok(state.cars[0].fuel <= 25 && state.cars[0].fuel > 20, 'warned at a quarter of a tank')
+  drive(() => seen.includes('empty'))
+  assert.equal(state.cars[0].fuel, 0)
+  // On fumes: the throttle catches some ticks and misses others, at less power.
+  const start = ticks
+  let caught = 0
+  let missed = 0
+  let moved = 0
+  for (let t = 0; t < 30 * TPS && !seen.includes('dry'); t += 1) {
+    const { x, y } = state.cars[0].rig
+    step(state, [keys({ gas: true, left: true }), 0])
+    ticks += 1
+    for (const e of drainEvents(state)) if (e.seat === 0) seen.push(e.type)
+    if (state.cars[0].throttle > 0) caught += 1
+    else missed += 1
+    moved += Math.hypot(state.cars[0].rig.x - x, state.cars[0].rig.y - y)
+  }
+  const seconds = (ticks - start) / TPS
+  assert.ok(seen.includes('dry'), 'the fumes ran out')
+  assert.ok(seconds > 7.5 && seconds < 8.5, `eight seconds on the gas (${seconds})`)
+  assert.ok(caught > TPS && missed > TPS, `it stutters (caught ${caught}, missed ${missed})`)
+  assert.ok(seen.filter((type) => type === 'cough').length >= 8, 'it coughs')
+  assert.ok(moved > 600, `it still gets somewhere (${Math.round(moved)})`)
+  // Dry: nothing more from the gas pedal, and a can brings the fumes back too.
+  for (let t = 0; t < 30; t += 1) step(state, [keys({ gas: true }), 0])
+  assert.equal(state.cars[0].throttle, 0)
+  const rig = state.cars[0].rig
+  state.pickups.push({ id: 999, kind: 'gas', x: rig.x, y: rig.y, spot: -1, shrine: false })
+  step(state, [0, 0])
+  assert.equal(state.cars[0].fumes, 8 * TPS)
+})
+
+test('fumes are snapshotted and fingerprinted', () => {
+  const state = quiet(buildMatch(4, normalizeSetup({ rules: { startFuel: 10, throttleBurn: 10, idleBurn: 0 } })))
+  for (let t = 0; t < 4 * TPS; t += 1) step(state, [keys({ gas: true }), keys({ gas: true })])
+  assert.equal(state.cars[0].fuel, 0)
+  const snap = snapshot(state)
+  const a = []
+  for (let t = 0; t < 3 * TPS; t += 1) {
+    step(state, [keys({ gas: true }), keys({ gas: true, right: true })])
+    a.push(fingerprint(state))
+  }
+  restore(state, snap)
+  for (let t = 0; t < 3 * TPS; t += 1) {
+    step(state, [keys({ gas: true }), keys({ gas: true, right: true })])
+    assert.equal(fingerprint(state), a[t], `tick ${t}`)
+  }
+  const other = quiet(buildMatch(4, normalizeSetup({ rules: { startFuel: 10, throttleBurn: 10, idleBurn: 0 } })))
+  for (let t = 0; t < 4 * TPS; t += 1) step(other, [keys({ gas: true }), keys({ gas: true })])
+  const before = fingerprint(other)
+  other.cars[0].fumes -= 1
+  assert.notEqual(fingerprint(other), before)
 })
 
 test('the gun hurts, and enough of it wrecks the other car and wins', () => {

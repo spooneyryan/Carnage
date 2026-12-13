@@ -4,7 +4,7 @@
 
 import { mountHud, normalizeHud, type HudDefinition } from '@ccllc/arcade/hud'
 import { PICKUP_LABELS } from './render/art.js'
-import { TPS, carriedFlag, modeInfo, scoreOf, type State } from './sim/index.js'
+import { LOW_FUEL, TPS, carriedFlag, modeInfo, scoreOf, type Car, type State } from './sim/index.js'
 
 function carnageHud(seat: number): HudDefinition {
   const accent = seat === 0 ? '#ff6a5a' : '#5aa8ff'
@@ -12,7 +12,7 @@ function carnageHud(seat: number): HudDefinition {
     name: 'Carnage',
     fields: [
       { id: 'armour', kind: 'bar', label: 'Armour', showLabel: true, slot: 'top-left', full: 100, low: 30, readout: 'none' },
-      { id: 'fuel', kind: 'bar', label: 'Fuel', showLabel: true, slot: 'top-left', full: 100, low: 25, readout: 'percent' },
+      { id: 'fuel', kind: 'bar', label: 'Fuel', showLabel: true, slot: 'top-left', full: 100, low: LOW_FUEL, readout: 'percent' },
       { id: 'score', kind: 'text', label: 'Score', showLabel: false, slot: 'top-right', size: 'medium', maxLength: 30 },
       { id: 'clock', kind: 'time', label: 'Time', showLabel: false, slot: 'top-center', format: 'm:ss' },
       { id: 'gun', kind: 'text', label: 'Gun', showLabel: true, slot: 'bottom-left', maxLength: 30 },
@@ -40,6 +40,15 @@ function carnageHud(seat: number): HudDefinition {
 }
 
 /** One line on what to do next in this mode, from where this car stands. */
+/** While the tank is low the bottom line is about gas, whatever the mode. */
+function fuelLine(car: Car): string | null {
+  if (!car.alive) return null
+  if (car.fuel <= 0 && car.fumes <= 0) return 'Out of gas: the engine is dead'
+  if (car.fuel <= 0) return 'Running on fumes! Get to a gas can, quick'
+  if (car.fuel <= LOW_FUEL) return `Low on gas (${Math.ceil(car.fuel)}%): get to a can`
+  return null
+}
+
 function goalLine(state: State, seat: number): string {
   const car = state.cars[seat]!
   switch (state.mode) {
@@ -80,6 +89,7 @@ export interface ViewHud {
 }
 
 export function createViewHud(parent: HTMLElement, seat: number): ViewHud {
+  const lowSince = [-1, -1]
   const box = document.createElement('div')
   box.className = 'view-hud'
   parent.append(box)
@@ -92,6 +102,10 @@ export function createViewHud(parent: HTMLElement, seat: number): ViewHud {
       box.style.height = `${h}px`
     },
     update(state, seat, note) {
+      const tank = state.cars[seat]
+      // When this car first went low, so the big warning shows only for a moment.
+      if (tank && tank.fuel > LOW_FUEL) lowSince[seat] = -1
+      else if (tank && tank.fuel > 0 && lowSince[seat]! < 0) lowSince[seat] = state.tick
       const car = state.cars[seat]
       const foe = state.cars[1 - seat]
       if (!car || !foe) return
@@ -103,7 +117,9 @@ export function createViewHud(parent: HTMLElement, seat: number): ViewHud {
         if (state.countdown > 0) message = String(Math.ceil(state.countdown / TPS))
         else if (state.tick - 3 * TPS < 40 && state.tick >= 3 * TPS) message = 'GO!'
         else if (!car.alive) message = `Wrecked · back in ${Math.ceil(car.respawn / TPS)}`
-        else if (car.fuel <= 0) message = 'Out of gas! Find a can'
+        else if (car.fuel <= 0 && car.fumes <= 0) message = 'Out of gas!'
+        else if (car.fuel <= 0 && car.fumes > (state.rules.fumesSeconds - 2.5) * TPS) message = 'Running on fumes!'
+        else if (car.fuel > 0 && car.fuel <= LOW_FUEL && state.tick - lowSince[seat]! < 2.5 * TPS) message = 'Low on gas!'
         else if (state.overtime) message = 'Sudden death'
       }
       const info = modeInfo(state.mode)
@@ -111,7 +127,7 @@ export function createViewHud(parent: HTMLElement, seat: number): ViewHud {
         armour: { value: Math.max(0, car.hp), max: state.rules.maxHealth },
         fuel: { value: car.fuel, max: 100 },
         score: `${info.unit} ${scoreOf(state, car)} – ${scoreOf(state, foe)} · to ${info.target(state.rules)}`,
-        goal: goalLine(state, seat),
+        goal: fuelLine(car) ?? goalLine(state, seat),
         clock: state.clock >= 0 ? state.clock / TPS : null,
         gun,
         special,

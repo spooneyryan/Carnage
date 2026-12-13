@@ -331,3 +331,18 @@ for (const info of GAME_MODES) {
     assert.equal(fingerprint(state), fingerprint(first.state))
   })
 }
+
+test('low on gas, every mode points at the nearest can first', () => {
+  for (const mode of ['deathmatch', 'collect', 'haul', 'flag', 'bases']) {
+    const state = buildMatch(5, normalizeSetup({ mode }))
+    const car = state.cars[0]
+    state.pickups.push({ id: 900, kind: 'gas', x: car.rig.x + 800, y: car.rig.y, spot: -1, shrine: false })
+    state.pickups.push({ id: 901, kind: 'gas', x: car.rig.x + 300, y: car.rig.y, spot: -1, shrine: false })
+    car.fuel = 60
+    assert.notEqual(objectiveFor(state, 0)?.what, 'gas', `${mode}: not while the tank is fine`)
+    car.fuel = 20
+    const goal = objectiveFor(state, 0)
+    assert.equal(goal?.what, 'gas', mode)
+    assert.equal(goal.x, car.rig.x + 300, `${mode}: the nearer can`)
+  }
+})

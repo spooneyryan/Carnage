@@ -239,9 +239,29 @@ export function createRenderer(): Renderer {
             if (car) effects.float(car.rig.x, car.rig.y - 40, 'SPIN!', '#c9a8ff')
             break
           }
-          case 'empty':
+          case 'lowfuel': {
+            const car = state.cars[event.seat]
+            if (car) effects.float(car.rig.x, car.rig.y - 40, 'LOW ON GAS', '#ff7a5c')
+            if (mine(event.seat)) sounds.play('lowfuel', 0.9)
+            break
+          }
+          case 'empty': {
+            const car = state.cars[event.seat]
+            if (car) effects.float(car.rig.x, car.rig.y - 40, 'ON FUMES', '#ff7a5c')
             if (mine(event.seat)) sounds.play('empty', 0.8)
             break
+          }
+          case 'cough':
+            for (let i = 0; i < 3; i += 1) effects.puff(event.x, event.y, 'smoke', (Math.random() - 0.5) * 80, (Math.random() - 0.5) * 80, 8)
+            effects.puff(event.x, event.y, 'fire', 0, 0, 4)
+            sounds.play('cough', mine(event.seat) ? 0.7 : loudness(views, state, event.x, event.y) * 0.7)
+            break
+          case 'dry': {
+            const car = state.cars[event.seat]
+            if (car) effects.float(car.rig.x, car.rig.y - 40, 'OUT OF GAS', '#ff7a5c')
+            if (mine(event.seat)) sounds.play('empty', 0.8)
+            break
+          }
           case 'spilled':
             effects.float(event.x, event.y - 60, `-${event.count} TOKEN${event.count === 1 ? '' : 'S'}`, '#ffcf3c')
             break
@@ -572,7 +592,7 @@ function drawPointer(ctx: CanvasRenderingContext2D, state: State, view: View, cx
   ctx.fillText(`${metres} m`, px - Math.cos(angle) * 26, py - Math.sin(angle) * 26 + 4)
 }
 
-const GOAL_WORDS: Record<Objective['what'], string> = { token: 'TOKEN', crate: 'CRATE', home: 'HOME', flag: 'FLAG', pad: 'PAD', car: '' }
+const GOAL_WORDS: Record<Objective['what'], string> = { gas: 'GAS', token: 'TOKEN', crate: 'CRATE', home: 'HOME', flag: 'FLAG', pad: 'PAD', car: '' }
 
 /**
  * Where this view's car should be going in the mode: a bobbing marker over

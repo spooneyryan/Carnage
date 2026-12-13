@@ -77,6 +77,8 @@ export interface Car {
   hp: number
   /** Percent of a tank. */
   fuel: number
+  /** Ticks of driving left on fumes once the tank is empty (idling burns them at a quarter). */
+  fumes: number
   alive: boolean
   /** Ticks until a wrecked car comes back. */
   respawn: number
@@ -205,7 +207,13 @@ export type GameEvent =
   | { type: 'spawned'; kind: PickupKind; x: number; y: number }
   | { type: 'special'; seat: number; kind: Special; x: number; y: number }
   | { type: 'spin'; seat: number }
+  | { type: 'lowfuel'; seat: number }
+  /** The tank is empty: the car is on fumes now, coughing. */
   | { type: 'empty'; seat: number }
+  /** The engine missed: a backfire on fumes. */
+  | { type: 'cough'; seat: number; x: number; y: number }
+  /** The fumes are gone and the engine with them. */
+  | { type: 'dry'; seat: number }
   | { type: 'killed'; seat: number; by: number; cause: 'weapon' | 'pit' }
   | { type: 'respawn'; seat: number }
   | { type: 'overtime' }
@@ -314,6 +322,7 @@ export function createMatch(seed: number, setup: MatchSetupLike, world?: ArenaWo
       rig: createRacingCar(spawn.x, spawn.y, (spawn.angle * Math.PI) / 180),
       hp: rules.maxHealth,
       fuel: rules.startFuel,
+      fumes: rules.fumesSeconds * TPS,
       alive: true,
       respawn: 0,
       shield: 0,
@@ -404,24 +413,41 @@ function driveCar(state: State, car: Car, input: Input): void {
   }
 
   const forward = rig.vx * cos(rig.heading) + rig.vy * sin(rig.heading)
-  const hasFuel = car.fuel > 0
+  const onFumes = car.fuel <= 0 && car.fumes > 0
+  const hasFuel = car.fuel > 0 || onFumes
   const gas = held(input, GAS)
   const brake = held(input, BRAKE)
+  // On fumes the engine catches only some of the time, less as they run out.
+  const firing = !onFumes || engineCatches(state, car, rules)
+  if (onFumes && gas && !firing && engineCatchesAt(state.tick - 1, car, rules)) {
+    state.events.push({ type: 'cough', seat: car.seat, x: car.rig.x - cos(car.rig.heading) * 36, y: car.rig.y - sin(car.rig.heading) * 36 })
+  }
   CONTROL.steer = (held(input, RIGHT) ? 1 : 0) - (held(input, LEFT) ? 1 : 0)
-  CONTROL.throttle = gas && hasFuel ? 1 : 0
+  CONTROL.throttle = gas && hasFuel && firing ? 1 : 0
   // Out of gas, "back" still brakes a rolling car; it cannot drive it backwards.
   CONTROL.brake = brake && (hasFuel || forward > 5) ? 1 : 0
+  // A missed beat is a stalling engine dragging the car back: a jerk, not a coast.
+  if (onFumes && gas && !firing && forward > 30) CONTROL.brake = Math.max(CONTROL.brake, FUMES_DRAG)
   CONTROL.handbrake = held(input, HANDBRAKE)
-  CONTROL.pace = (car.nitroTicks > 0 ? rules.nitroBoost : 1) * loadPace(state, car)
+  CONTROL.pace = (car.nitroTicks > 0 ? rules.nitroBoost : 1) * loadPace(state, car) * (onFumes ? FUMES_PACE : 1)
   if (car.nitroTicks > 0) car.nitroTicks -= 1
   car.throttle = CONTROL.throttle
 
-  if (hasFuel) {
-    const working = CONTROL.throttle > 0 || (CONTROL.brake > 0 && forward <= 5)
+  const working = CONTROL.throttle > 0 || (CONTROL.brake > 0 && forward <= 5)
+  if (car.fuel > 0) {
+    const before = car.fuel
     car.fuel -= (rules.idleBurn + (working ? rules.throttleBurn : 0)) / TPS
+    if (before > LOW_FUEL && car.fuel <= LOW_FUEL) state.events.push({ type: 'lowfuel', seat: car.seat })
     if (car.fuel <= 0) {
       car.fuel = 0
-      state.events.push({ type: 'empty', seat: car.seat })
+      state.events.push({ type: car.fumes > 0 ? 'empty' : 'dry', seat: car.seat })
+    }
+  } else if (onFumes) {
+    // Held on the gas, coughing or not, the fumes go a tick at a time.
+    car.fumes -= gas || working ? 1 : 0.25
+    if (car.fumes <= 0) {
+      car.fumes = 0
+      state.events.push({ type: 'dry', seat: car.seat })
     }
   }
 
@@ -1024,12 +1050,42 @@ function collectPickups(state: State): void {
   list.length = kept
 }
 
+/** Below this much of a tank (percent) the driver is warned. */
+export const LOW_FUEL = 25
+/** How much of its power a car on fumes has. */
+const FUMES_PACE = 0.6
+/** How hard a missed beat on fumes drags, as a share of the brake. */
+const FUMES_DRAG = 0.12
+/** Ticks in one beat of a coughing engine: it catches for part of each beat. */
+const COUGH_BEAT = 20
+
+/**
+ * Whether an engine on fumes catches on a tick: for a share of each beat
+ * that shrinks as the fumes run out (from about three quarters to a fifth),
+ * and jitters from beat to beat so it stutters rather than ticks. Integer
+ * arithmetic on the tick only, so both machines agree.
+ */
+function engineCatchesAt(tick: number, car: Car, rules: Rules): boolean {
+  const full = rules.fumesSeconds * TPS
+  const share = full > 0 ? Math.max(0, Math.min(1, car.fumes / full)) : 0
+  const beat = Math.floor(tick / COUGH_BEAT)
+  const jitter = (Math.imul(beat + 1, 0x9e3779b1) ^ Math.imul(car.seat + 7, 0x85ebca6b)) >>> 0
+  const wobble = ((jitter >>> 8) % 1000) / 1000
+  const on = Math.round(COUGH_BEAT * (0.2 + 0.55 * share) * (0.7 + 0.6 * wobble))
+  return tick - beat * COUGH_BEAT < on
+}
+
+function engineCatches(state: State, car: Car, rules: Rules): boolean {
+  return engineCatchesAt(state.tick, car, rules)
+}
+
 /** Give a pickup to a car. False when the car has no use for it, so it stays for the other one. */
 function grant(state: State, car: Car, kind: PickupKind, rules: Rules): boolean {
   switch (kind) {
     case 'gas':
       if (car.fuel >= 100) return false
       car.fuel = Math.min(100, car.fuel + rules.canFuel)
+      car.fumes = rules.fumesSeconds * TPS
       return true
     case 'repair':
       if (car.hp >= rules.maxHealth) return false
@@ -1419,7 +1475,7 @@ export interface Objective {
   y: number
   /** Stop there, rather than drive through. */
   park: boolean
-  what: 'token' | 'crate' | 'home' | 'flag' | 'pad' | 'car'
+  what: 'gas' | 'token' | 'crate' | 'home' | 'flag' | 'pad' | 'car'
 }
 
 /**
@@ -1434,6 +1490,20 @@ export function objectiveFor(state: State, seat: number): Objective | null {
   const { x, y } = car.rig
   const far = (px: number, py: number) => hypot(px - x, py - y)
   const home = state.world.bases[seat]!
+  // Low on gas, in any mode, the nearest can comes first: a dry car scores nothing.
+  if (car.alive && car.fuel <= LOW_FUEL) {
+    let best: Objective | null = null
+    let bestD = Infinity
+    for (const pickup of state.pickups) {
+      if (pickup.kind !== 'gas') continue
+      const d = far(pickup.x, pickup.y)
+      if (d < bestD) {
+        bestD = d
+        best = { x: pickup.x, y: pickup.y, park: false, what: 'gas' }
+      }
+    }
+    if (best) return best
+  }
   switch (state.mode) {
     case 'collect': {
       let best: Objective | null = null
@@ -1538,6 +1608,7 @@ function respawnCar(state: State, car: Car): void {
   car.alive = true
   car.hp = rules.maxHealth
   car.fuel = Math.max(car.fuel, rules.respawnFuel)
+  car.fumes = rules.fumesSeconds * TPS
   car.shield = 2 * TPS
   car.mod = 'none'
   car.modTicks = 0
@@ -1670,6 +1741,7 @@ export function fingerprint(state: State): number {
     h = mixFloat(h, car.rig.heading)
     h = mixFloat(h, car.hp)
     h = mixFloat(h, car.fuel)
+    h = mixFloat(h, car.fumes)
     h = mixInt(h, car.kills)
     h = mixInt(h, car.alive ? 1 : 0)
     h = mixInt(h, car.charges)

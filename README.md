@@ -80,7 +80,10 @@ you down, an oil spill spins you round, and a pit wrecks you. Rock and
 concrete are solid.
 
 **Gas.** The tank empties while you hold the throttle, and slowly while you
-idle. Empty, you can only coast and steer. Gas cans turn up all over the
+idle. At a quarter of a tank you are warned, and an arrow points to the
+nearest can. Empty, the car runs on fumes for eight seconds of throttle: the
+engine coughs, backfires and cuts out, weaker as the fumes run down, and then
+it dies and you can only coast and steer. Gas cans turn up all over the
 arena; drive over one to top up. A wrecked car comes back three seconds later
 with a part-full tank.
 
