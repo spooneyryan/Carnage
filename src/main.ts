@@ -626,6 +626,7 @@ createLoop({
       minimap: preferences.get('minimap') && mode !== 'attract',
       volume: muted || mode === 'attract' ? 0 : preferences.get('volume'),
       overview: overviewHeld && mode !== 'attract',
+      engine: preferences.get('engine'),
     })
     for (let i = 0; i < huds.length; i += 1) {
       const seat = views[i]?.seat ?? i

@@ -22,9 +22,6 @@ what one player sees or hears stays outside the simulation and needs no bump.
    stalls the other car's engine for a second. Each is a `PickupKind`, a line
    in the pickup tables in `sim.ts`, an icon in `render/art.ts`, a sound slot
    and a rules entry.
-3. **Engine sound.** A continuous engine note that follows each car's speed
-   and throttle. GameBase's sfx module plays one-shots; this would need a
-   looping voice.
 
 ## Online
 
@@ -49,6 +46,15 @@ Items 9 to 13 are built: see "Built".
 ## Built
 
 Moved out of the list above when they were done.
+
+- **3, engine sound** (2026-12-13). `src/render/engine.ts`: a voice per car in
+  plain Web Audio (GameBase's sfx player only plays one-shots), a sawtooth and
+  a square an octave up through a low-pass, with a wobble on the volume. Speed
+  sets the pitch, the throttle the brightness and volume; following
+  `car.throttle` makes it cough on fumes with the sim, and a dead engine is
+  silent. Other cars fade with distance. Settings, Display, Engine sound sets
+  its level or turns it off. A looping voice in `@ccllc/arcade/sfx` would let
+  other games have one too.
 
 - **4, zoom and pan in a match** (2026-12-13). − and = or the wheel zoom a
   view (0.4× to 2.5× the Display zoom), 0 puts it back, Tab held shows the

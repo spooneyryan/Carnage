@@ -152,7 +152,7 @@ Controls**, and the zoom lasts until the match ends.
 time limit and armour to how fast the tank empties, how often gas and weapons
 turn up, and each weapon's damage, charges and duration. Online, the host's
 rules are the ones played. **Controls**: click a key to change it. **Display**:
-volume, camera zoom, screen shake, the minimap, a frame rate cap (60, 90 or
+volume, the engine sound's level (or off), camera zoom, screen shake, the minimap, a frame rate cap (60, 90 or
 120 a second) and your name online. All of it is kept in the browser.
 
 ## Make it your own

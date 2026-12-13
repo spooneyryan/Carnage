@@ -77,6 +77,7 @@ export function readTestArena(): ArenaDoc | null {
 
 export interface Preferences extends Record<string, unknown> {
   volume: number
+  engine: number
   shake: boolean
   fps: boolean
   frameCap: number
@@ -92,6 +93,8 @@ export const preferences = defineSettings<Preferences>({
   version: 1,
   fields: {
     volume: { type: 'number', default: 0.7, min: 0, max: 1, step: 0.05 },
+    // The engines' level, a share of the volume: 0 turns them off.
+    engine: { type: 'number', default: 0.6, min: 0, max: 1, step: 0.05 },
     shake: { type: 'boolean', default: true },
     fps: { type: 'boolean', default: false },
     // Frames a second at most; a screen shows no more than its own refresh rate.

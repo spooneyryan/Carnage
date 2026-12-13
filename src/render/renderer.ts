@@ -15,6 +15,7 @@ import { BASE_RADIUS, PAD_RADIUS, TILE, TPS, objectiveFor, type Car, type GameEv
 import type { Workshop } from '../store.js'
 import { LIVERIES, PICKUP_LABELS, drawBase, drawCar, drawCrate, drawFlag, drawPad, drawPickup } from './art.js'
 import { createEffects, type Effects } from './effects.js'
+import { createEngineSound } from './engine.js'
 import { createSounds, type Sounds } from './sounds.js'
 import { createTerrain, type Terrain } from './terrain.js'
 
@@ -39,6 +40,8 @@ export interface RenderOptions {
   shake: boolean
   minimap: boolean
   volume: number
+  /** The engines' share of the volume, 0 for none. */
+  engine: number
   /** Held to pull every view back to the whole arena (Tab). */
   overview: boolean
 }
@@ -76,7 +79,10 @@ export function viewZoom(view: View, zoom: number): number {
 }
 
 export function createRenderer(): Renderer {
-  const sounds = createSounds()
+  const effectsSound = createSounds()
+  const engine = createEngineSound()
+  // One unlock for both: the one-shots and the engines' own audio.
+  const sounds: Sounds = { ...effectsSound, resume: () => Promise.all([effectsSound.resume(), engine.resume()]).then(() => undefined) }
   const effects = createEffects()
   let terrain: Terrain | null = null
   let terrainOf: unknown = null
@@ -178,6 +184,7 @@ export function createRenderer(): Renderer {
         prev[car.seat] = pose(car)
         cur[car.seat] = pose(car)
       }
+      engine.hush()
       cameras.clear()
       placed.clear()
       look.clear()
@@ -328,6 +335,8 @@ export function createRenderer(): Renderer {
       time += dt
       shakeOn = options.shake
       sounds.setVolume(options.volume)
+      // The engines: full for a car someone is driving here, by distance for the rest; quiet while paused.
+      engine.update(state, (car) => (views.some((view) => view.seat === car.seat) ? 1 : loudness(views, state, car.rig.x, car.rig.y)), dt > 0 ? options.volume * options.engine : 0)
       effects.advance(dt)
       trackWheels(state)
       // Smoke from the exhaust when on the gas, and from the engine when hurt.

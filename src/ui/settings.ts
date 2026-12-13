@@ -2,7 +2,7 @@
 // new rule appears here by being added there. Controls rebinds any key of
 // any key set. Display and sound are this player's own preferences.
 
-import { RULE_SPECS, defaultRules, type Rules } from '../sim/index.js'
+import { RULE_SPECS, cleanName, defaultRules, type Rules } from '../sim/index.js'
 import { ACTIONS, ACTION_LABELS, DEFAULT_BINDINGS, loadBindings, loadRules, preferences, saveBindings, saveRules, type Bindings, type KeySet } from '../store.js'
 import { keyName } from '../controls.js'
 
@@ -132,7 +132,7 @@ export function buildControlsTab(host: HTMLElement): void {
 
 export function buildDisplayTab(host: HTMLElement): void {
   host.replaceChildren()
-  const range = (key: 'volume' | 'zoom', label: string, min: number, max: number, step: number, show: (v: number) => string) => {
+  const range = (key: 'volume' | 'engine' | 'zoom', label: string, min: number, max: number, step: number, show: (v: number) => string) => {
     const row = el('label', { class: 'rule' })
     const input = el('input', { type: 'range', min: String(min), max: String(max), step: String(step) })
     const out = el('output', { class: 'rule-value' })
@@ -163,12 +163,13 @@ export function buildDisplayTab(host: HTMLElement): void {
   capSelect.addEventListener('change', () => preferences.set('frameCap', Number(capSelect.value)))
   cap.append(el('span', { class: 'rule-name' }, 'Frame rate cap'), capSelect)
   const name = el('label', { class: 'field' })
-  const nameInput = el('input', { maxlength: '24' })
+  const nameInput = el('input', { maxlength: '12' })
   nameInput.value = preferences.get('name')
-  nameInput.addEventListener('change', () => preferences.set('name', nameInput.value.trim() || 'Driver'))
+  nameInput.addEventListener('change', () => preferences.set('name', cleanName(nameInput.value) || 'Driver'))
   name.append(el('span', {}, 'Your name online'), nameInput)
   host.append(
     range('volume', 'Volume', 0, 1, 0.05, (v) => `${Math.round(v * 100)}%`),
+    range('engine', 'Engine sound', 0, 1, 0.05, (v) => (v > 0 ? `${Math.round(v * 100)}%` : 'off')),
     range('zoom', 'Camera zoom', 0.5, 1.6, 0.05, (v) => `${v.toFixed(2)}×`),
     check('shake', 'Screen shake'),
     check('minimap', 'Minimap'),
