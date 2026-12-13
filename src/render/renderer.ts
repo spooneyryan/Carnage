@@ -1,0 +1,501 @@
+// THE RENDERER: reads the simulation, never changes it.
+//
+// One canvas, one or two views on it: the whole window for a match against
+// the computer or online, two halves side by side for two players on one
+// keyboard. Each view has its own camera following its own car, and its
+// own screen shake.
+//
+// Between fixed ticks the cars are drawn where they would be part-way to
+// the next one (`capture` after every step, `alpha` at draw time), so motion
+// is smooth on a display faster than sixty hertz.
+
+import type { SpriteAsset } from '@ccllc/arcade/sprite'
+import { TILE, type Car, type GameEvent, type PickupKind, type State } from '../sim/index.js'
+import type { Workshop } from '../store.js'
+import { LIVERIES, PICKUP_LABELS, drawCar, drawPickup } from './art.js'
+import { createEffects, type Effects } from './effects.js'
+import { createSounds, type Sounds } from './sounds.js'
+import { createTerrain, type Terrain } from './terrain.js'
+
+export interface View {
+  /** The seat this view follows. */
+  seat: number
+  /** Its rectangle on the canvas, CSS pixels. */
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+interface Pose {
+  x: number
+  y: number
+  heading: number
+}
+
+interface Camera {
+  x: number
+  y: number
+  shake: number
+  ready: boolean
+}
+
+export interface RenderOptions {
+  zoom: number
+  shake: boolean
+  minimap: boolean
+  volume: number
+}
+
+export interface Renderer {
+  readonly sounds: Sounds
+  readonly effects: Effects
+  reset(state: State): void
+  capture(state: State): void
+  handleEvents(events: readonly GameEvent[], state: State, views: readonly View[]): void
+  draw(ctx: CanvasRenderingContext2D, state: State, alpha: number, views: readonly View[], dt: number, options: RenderOptions): void
+  useWorkshop(workshop: Workshop): void
+}
+
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t
+const lerpAngle = (a: number, b: number, t: number) => {
+  let d = b - a
+  while (d > Math.PI) d -= Math.PI * 2
+  while (d < -Math.PI) d += Math.PI * 2
+  return a + d * t
+}
+
+export function viewZoom(view: View, zoom: number): number {
+  return zoom * Math.max(0.45, Math.min(1.25, view.h / 1000))
+}
+
+export function createRenderer(): Renderer {
+  const sounds = createSounds()
+  const effects = createEffects()
+  let terrain: Terrain | null = null
+  let terrainOf: unknown = null
+  const prev: Pose[] = []
+  const cur: Pose[] = []
+  const cameras = new Map<number, Camera>()
+  const wheels = new Map<number, { x: number; y: number }[]>()
+  let workshop: Workshop | null = null
+  let carSprites: [SpriteAsset | null, SpriteAsset | null] = [null, null]
+  let time = 0
+
+  const pose = (car: Car): Pose => ({ x: car.rig.x, y: car.rig.y, heading: car.rig.heading })
+
+  function cameraFor(seat: number): Camera {
+    let camera = cameras.get(seat)
+    if (!camera) {
+      camera = { x: 0, y: 0, shake: 0, ready: false }
+      cameras.set(seat, camera)
+    }
+    return camera
+  }
+
+  function poseAt(state: State, seat: number, alpha: number): Pose {
+    const a = prev[seat]
+    const b = cur[seat]
+    const car = state.cars[seat]!
+    if (!a || !b) return pose(car)
+    // A respawn or a long jump is not motion: no smearing across the arena.
+    if (Math.abs(a.x - b.x) > 200 || Math.abs(a.y - b.y) > 200) return b
+    return { x: lerp(a.x, b.x, alpha), y: lerp(a.y, b.y, alpha), heading: lerpAngle(a.heading, b.heading, alpha) }
+  }
+
+  /** Volume for an event at (x, y): full for what happens near a camera, fading with distance. */
+  function loudness(views: readonly View[], state: State, x: number, y: number): number {
+    let best = 0
+    for (const view of views) {
+      const car = state.cars[view.seat]
+      if (!car) continue
+      const d = Math.hypot(car.rig.x - x, car.rig.y - y)
+      best = Math.max(best, Math.max(0, 1 - d / 1800))
+    }
+    return best
+  }
+
+  function shake(views: readonly View[], seat: number, amount: number): void {
+    for (const view of views) if (view.seat === seat) cameraFor(seat).shake = Math.max(cameraFor(seat).shake, amount)
+  }
+
+  function trackWheels(state: State): void {
+    // Skid marks from the rear wheels when the car is sliding sideways, braking hard, or spinning.
+    for (const car of state.cars) {
+      const rig = car.rig
+      const c = Math.cos(rig.heading)
+      const s = Math.sin(rig.heading)
+      const rear = [
+        { x: rig.x - c * 17 + s * 17, y: rig.y - s * 17 - c * 17 },
+        { x: rig.x - c * 17 - s * 17, y: rig.y - s * 17 + c * 17 },
+      ]
+      const sideways = Math.abs(-rig.vx * s + rig.vy * c)
+      const last = wheels.get(car.seat)
+      if (last && car.alive && (sideways > 170 || rig.spinTicks > 0)) {
+        for (let i = 0; i < 2; i += 1) {
+          const from = last[i]!
+          const to = rear[i]!
+          if (Math.abs(from.x - to.x) < 60 && Math.abs(from.y - to.y) < 60) effects.skid(from.x, from.y, to.x, to.y)
+        }
+      }
+      wheels.set(car.seat, rear)
+    }
+  }
+
+  return {
+    sounds,
+    effects,
+
+    reset(state) {
+      if (terrainOf !== state.world) {
+        terrain = createTerrain(state.world)
+        terrainOf = state.world
+      }
+      for (const spawn of state.world.spawns) terrain!.warm(spawn.x, spawn.y, 1200)
+      prev.length = 0
+      cur.length = 0
+      for (const car of state.cars) {
+        prev[car.seat] = pose(car)
+        cur[car.seat] = pose(car)
+      }
+      cameras.clear()
+      wheels.clear()
+      effects.clear()
+    },
+
+    capture(state) {
+      for (const car of state.cars) {
+        prev[car.seat] = cur[car.seat] ?? pose(car)
+        cur[car.seat] = pose(car)
+      }
+    },
+
+    handleEvents(events, state, views) {
+      const mine = (seat: number) => views.some((view) => view.seat === seat)
+      for (const event of events) {
+        switch (event.type) {
+          case 'count':
+            sounds.play('count', event.n === 0 ? 1 : 0.6)
+            break
+          case 'shot': {
+            const volume = mine(event.seat) ? 0.8 : loudness(views, state, event.x, event.y) * 0.7
+            sounds.play(event.mod === 'spread' ? 'spread' : 'gun', volume)
+            const c = Math.cos(event.angle)
+            const s = Math.sin(event.angle)
+            effects.puff(event.x + c * 44, event.y + s * 44, 'fire', c * 60, s * 60, 6)
+            break
+          }
+          case 'hit':
+            if (event.seat < 0) {
+              effects.sparks(event.x, event.y, 4, '#d9c8a0')
+            } else {
+              effects.burst('spark', event.x, event.y)
+              effects.sparks(event.x, event.y, 6)
+              sounds.play('hit', loudness(views, state, event.x, event.y) * 0.7)
+              if (event.damage >= 10) shake(views, event.seat, Math.min(16, event.damage * 0.4))
+            }
+            break
+          case 'wall':
+            effects.sparks(event.x, event.y, 6, '#f0f0f0')
+            sounds.play('crash', loudness(views, state, event.x, event.y) * Math.min(1, event.speed / 700))
+            if (event.speed > 450) shake(views, event.seat, 6)
+            break
+          case 'crash':
+            effects.sparks(event.x, event.y, 12)
+            sounds.play('crash', loudness(views, state, event.x, event.y))
+            for (const view of views) cameraFor(view.seat).shake = Math.max(cameraFor(view.seat).shake, Math.min(14, event.speed / 60))
+            break
+          case 'boom': {
+            const slot = event.size === 'big' ? 'big' : event.size === 'car' ? 'car' : 'small'
+            effects.burst(slot, event.x, event.y)
+            if (event.size === 'car') effects.burst('big', event.x, event.y, 0.7)
+            effects.scorch(event.x, event.y, event.size === 'big' ? 120 : event.size === 'car' ? 90 : 60)
+            for (let i = 0; i < 10; i += 1) effects.puff(event.x, event.y, 'smoke', (Math.random() - 0.5) * 200, (Math.random() - 0.5) * 200, 14)
+            const volume = loudness(views, state, event.x, event.y)
+            sounds.play(event.size === 'car' ? 'wreck' : 'boom', volume)
+            for (const view of views) {
+              const car = state.cars[view.seat]
+              if (!car) continue
+              const d = Math.hypot(car.rig.x - event.x, car.rig.y - event.y)
+              const camera = cameraFor(view.seat)
+              camera.shake = Math.max(camera.shake, Math.max(0, 26 * (1 - d / 900)))
+            }
+            break
+          }
+          case 'pickup': {
+            const label = PICKUP_LABELS[event.kind as PickupKind]
+            const colour = event.kind === 'gas' ? '#ff7a5c' : event.kind === 'repair' ? '#7cf09a' : '#ffe27a'
+            effects.float(event.x, event.y - 20, label.toUpperCase(), colour)
+            if (mine(event.seat)) sounds.play(event.kind === 'gas' ? 'gas' : 'pickup', 0.9)
+            break
+          }
+          case 'special': {
+            const slot = event.kind === 'missile' ? 'missile' : event.kind === 'bomb' ? 'bomb' : event.kind === 'oil' ? 'oil' : 'nitro'
+            sounds.play(slot, mine(event.seat) ? 0.9 : loudness(views, state, event.x, event.y))
+            break
+          }
+          case 'spin': {
+            const car = state.cars[event.seat]
+            if (car) effects.float(car.rig.x, car.rig.y - 40, 'SPIN!', '#c9a8ff')
+            break
+          }
+          case 'empty':
+            if (mine(event.seat)) sounds.play('empty', 0.8)
+            break
+          case 'killed': {
+            const car = state.cars[event.seat]
+            if (car) effects.float(car.rig.x, car.rig.y - 50, event.cause === 'pit' ? 'DOWN THE PIT' : 'WRECKED', '#ff6a4a')
+            shake(views, event.seat, 24)
+            break
+          }
+          default:
+            break
+        }
+      }
+    },
+
+    draw(ctx, state, alpha, views, dt, options) {
+      time += dt
+      sounds.setVolume(options.volume)
+      effects.advance(dt)
+      trackWheels(state)
+      // Smoke from the exhaust when on the gas, and from the engine when hurt.
+      for (const car of state.cars) {
+        if (!car.alive) continue
+        const rig = car.rig
+        const c = Math.cos(rig.heading)
+        const s = Math.sin(rig.heading)
+        const share = car.hp / state.rules.maxHealth
+        if (share < 0.45 && Math.random() < dt * (share < 0.2 ? 40 : 14)) effects.puff(rig.x + c * 14, rig.y + s * 14, 'smoke', 0, 0, 7)
+        if (share < 0.2 && Math.random() < dt * 25) effects.puff(rig.x + c * 14, rig.y + s * 14, 'fire', 0, 0, 5)
+        if (car.throttle > 0 && Math.random() < dt * 10) effects.puff(rig.x - c * 36, rig.y - s * 36, 'smoke', -c * 40, -s * 40, 4)
+      }
+
+      const budget = { paints: 3 }
+      for (const view of views) {
+        const car = state.cars[view.seat]!
+        const camera = cameraFor(view.seat)
+        const at = poseAt(state, view.seat, alpha)
+        const lead = car.alive ? 0.32 : 0
+        const tx = at.x + car.rig.vx * lead
+        const ty = at.y + car.rig.vy * lead
+        if (!camera.ready) {
+          camera.x = tx
+          camera.y = ty
+          camera.ready = true
+        } else {
+          const ease = 1 - Math.exp(-dt * 5)
+          camera.x += (tx - camera.x) * ease
+          camera.y += (ty - camera.y) * ease
+        }
+        camera.shake = Math.max(0, camera.shake - dt * 40)
+        const zoom = viewZoom(view, options.zoom)
+        const halfW = view.w / 2 / zoom
+        const halfH = view.h / 2 / zoom
+        // Keep the camera inside the arena where the arena is bigger than the view.
+        const cx = state.world.width > halfW * 2 ? Math.min(Math.max(camera.x, halfW), state.world.width - halfW) : state.world.width / 2
+        const cy = state.world.height > halfH * 2 ? Math.min(Math.max(camera.y, halfH), state.world.height - halfH) : state.world.height / 2
+        const jolt = options.shake ? camera.shake : 0
+        const sx = cx + (Math.random() - 0.5) * jolt
+        const sy = cy + (Math.random() - 0.5) * jolt
+
+        ctx.save()
+        ctx.beginPath()
+        ctx.rect(view.x, view.y, view.w, view.h)
+        ctx.clip()
+        ctx.fillStyle = '#2a2420'
+        ctx.fillRect(view.x, view.y, view.w, view.h)
+        ctx.translate(view.x + view.w / 2, view.y + view.h / 2)
+        ctx.scale(zoom, zoom)
+        ctx.translate(-sx, -sy)
+        const x0 = sx - halfW - TILE
+        const y0 = sy - halfH - TILE
+        const x1 = sx + halfW + TILE
+        const y1 = sy + halfH + TILE
+        terrain?.draw(ctx, x0, y0, x1, y1, budget)
+        effects.drawUnder(ctx)
+        drawWorld(ctx, state, alpha, time, x0, y0, x1, y1)
+        effects.drawOver(ctx)
+        ctx.restore()
+
+        drawPointer(ctx, state, view, cx, cy, zoom)
+        if (options.minimap && terrain) drawMinimap(ctx, state, view, terrain, cx, cy, halfW, halfH)
+      }
+
+      function drawWorld(ctx: CanvasRenderingContext2D, state: State, alpha: number, t: number, x0: number, y0: number, x1: number, y1: number): void {
+        const visible = (x: number, y: number, pad: number) => x > x0 - pad && x < x1 + pad && y > y0 - pad && y < y1 + pad
+        for (const slick of state.slicks) {
+          if (!visible(slick.x, slick.y, 80)) continue
+          const fade = Math.min(1, slick.life / 60)
+          ctx.globalAlpha = 0.85 * fade
+          ctx.fillStyle = '#0d0c12'
+          ctx.beginPath()
+          ctx.ellipse(slick.x, slick.y, 56, 44, (slick.x % 7) / 7, 0, Math.PI * 2)
+          ctx.fill()
+          ctx.globalAlpha = 0.25 * fade
+          ctx.fillStyle = '#8a6cff'
+          ctx.beginPath()
+          ctx.ellipse(slick.x - 10, slick.y - 8, 24, 10, 0.4, 0, Math.PI * 2)
+          ctx.fill()
+          ctx.globalAlpha = 1
+        }
+        for (const pickup of state.pickups) {
+          if (!visible(pickup.x, pickup.y, 50)) continue
+          ctx.save()
+          ctx.translate(pickup.x, pickup.y + Math.sin(t * 3 + pickup.id) * 3)
+          drawPickup(ctx, pickup.kind, t + pickup.id, pickup.shrine, workshop?.pickups[pickup.kind])
+          ctx.restore()
+        }
+        for (const bomb of state.bombs) {
+          if (!visible(bomb.x, bomb.y, 40)) continue
+          ctx.fillStyle = '#1b1b1b'
+          ctx.beginPath()
+          ctx.arc(bomb.x, bomb.y, 13, 0, Math.PI * 2)
+          ctx.fill()
+          ctx.strokeStyle = LIVERIES[bomb.owner % 2]!
+          ctx.lineWidth = 3
+          ctx.stroke()
+          const blink = bomb.fuse < 60 ? 10 : 3
+          if (Math.sin(t * blink * Math.PI) > 0) {
+            ctx.fillStyle = '#ff3a2a'
+            ctx.beginPath()
+            ctx.arc(bomb.x, bomb.y, 4, 0, Math.PI * 2)
+            ctx.fill()
+          }
+        }
+        for (const car of state.cars) {
+          if (!car.alive) continue
+          const p = poseAt(state, car.seat, alpha)
+          if (!visible(p.x, p.y, 80)) continue
+          ctx.save()
+          ctx.translate(p.x, p.y)
+          ctx.rotate(p.heading)
+          drawCar(ctx, {
+            seat: car.seat,
+            steer: car.rig.steer,
+            mod: car.mod,
+            nitro: car.nitroTicks > 0,
+            shield: car.shield > 0,
+            brake: car.throttle === 0 && Math.hypot(car.rig.vx, car.rig.vy) > 40,
+            sprite: carSprites[car.seat % 2] ?? null,
+            time: t,
+          })
+          ctx.restore()
+        }
+        ctx.lineCap = 'round'
+        for (const bullet of state.bullets) {
+          const bx = bullet.x - bullet.vx * (1 - alpha) / 60
+          const by = bullet.y - bullet.vy * (1 - alpha) / 60
+          if (!visible(bx, by, 40)) continue
+          const speed = Math.hypot(bullet.vx, bullet.vy) || 1
+          ctx.strokeStyle = bullet.owner === 0 ? '#ffd2a0' : '#bfe4ff'
+          ctx.lineWidth = 4
+          ctx.beginPath()
+          ctx.moveTo(bx, by)
+          ctx.lineTo(bx - (bullet.vx / speed) * 18, by - (bullet.vy / speed) * 18)
+          ctx.stroke()
+        }
+        for (const missile of state.missiles) {
+          if (!visible(missile.x, missile.y, 60)) continue
+          if (Math.random() < 0.8) effects.puff(missile.x - Math.cos(missile.heading) * 16, missile.y - Math.sin(missile.heading) * 16, 'smoke', 0, 0, 5)
+          ctx.save()
+          ctx.translate(missile.x, missile.y)
+          ctx.rotate(missile.heading)
+          ctx.fillStyle = '#e8ecef'
+          ctx.fillRect(-12, -4, 22, 8)
+          ctx.fillStyle = LIVERIES[missile.owner % 2]!
+          ctx.beginPath()
+          ctx.moveTo(10, -4)
+          ctx.lineTo(18, 0)
+          ctx.lineTo(10, 4)
+          ctx.fill()
+          ctx.fillStyle = '#ffb53c'
+          ctx.beginPath()
+          ctx.moveTo(-12, -3)
+          ctx.lineTo(-22 - Math.random() * 6, 0)
+          ctx.lineTo(-12, 3)
+          ctx.fill()
+          ctx.restore()
+        }
+      }
+    },
+
+    useWorkshop(next) {
+      workshop = next
+      carSprites = next.cars
+      sounds.use(next)
+      effects.use(next)
+    },
+  }
+}
+
+/** An arrow at the edge of a view pointing at the other car when it is off screen. */
+function drawPointer(ctx: CanvasRenderingContext2D, state: State, view: View, cx: number, cy: number, zoom: number): void {
+  const foe = state.cars[1 - view.seat]
+  if (!foe || !foe.alive) return
+  const dx = (foe.rig.x - cx) * zoom
+  const dy = (foe.rig.y - cy) * zoom
+  const halfW = view.w / 2 - 30
+  const halfH = view.h / 2 - 30
+  if (Math.abs(dx) < halfW + 30 && Math.abs(dy) < halfH + 30) return
+  const scale = Math.min(halfW / Math.abs(dx || 1), halfH / Math.abs(dy || 1))
+  const px = view.x + view.w / 2 + dx * scale
+  const py = view.y + view.h / 2 + dy * scale
+  const angle = Math.atan2(dy, dx)
+  ctx.save()
+  ctx.translate(px, py)
+  ctx.rotate(angle)
+  ctx.fillStyle = LIVERIES[foe.seat % 2]!
+  ctx.strokeStyle = '#000'
+  ctx.lineWidth = 2
+  ctx.beginPath()
+  ctx.moveTo(16, 0)
+  ctx.lineTo(-10, -11)
+  ctx.lineTo(-4, 0)
+  ctx.lineTo(-10, 11)
+  ctx.closePath()
+  ctx.fill()
+  ctx.stroke()
+  ctx.restore()
+  const metres = Math.round(Math.hypot(foe.rig.x - cx, foe.rig.y - cy) / 40)
+  ctx.font = '700 12px system-ui, sans-serif'
+  ctx.textAlign = 'center'
+  ctx.fillStyle = '#fff'
+  ctx.fillText(`${metres} m`, px - Math.cos(angle) * 26, py - Math.sin(angle) * 26 + 4)
+}
+
+const PICKUP_DOT: Record<string, string> = { gas: '#ff5a3c', repair: '#55e07a' }
+
+function drawMinimap(ctx: CanvasRenderingContext2D, state: State, view: View, terrain: Terrain, cx: number, cy: number, halfW: number, halfH: number): void {
+  const world = state.world
+  const width = Math.min(200, view.w * 0.22)
+  const height = (width * world.height) / world.width
+  const x = view.x + view.w - width - 14
+  const y = view.y + view.h - height - 14
+  const k = width / world.width
+  ctx.save()
+  ctx.globalAlpha = 0.85
+  ctx.fillStyle = '#000'
+  ctx.fillRect(x - 3, y - 3, width + 6, height + 6)
+  ctx.imageSmoothingEnabled = false
+  ctx.drawImage(terrain.map, x, y, width, height)
+  ctx.imageSmoothingEnabled = true
+  ctx.globalAlpha = 1
+  for (const pickup of state.pickups) {
+    ctx.fillStyle = pickup.shrine ? '#d77cff' : PICKUP_DOT[pickup.kind] ?? '#ffd23c'
+    ctx.fillRect(x + pickup.x * k - 1.5, y + pickup.y * k - 1.5, 3, 3)
+  }
+  for (const car of state.cars) {
+    if (!car.alive) continue
+    ctx.fillStyle = LIVERIES[car.seat % 2]!
+    ctx.strokeStyle = '#fff'
+    ctx.lineWidth = 1
+    ctx.beginPath()
+    ctx.arc(x + car.rig.x * k, y + car.rig.y * k, car.seat === view.seat ? 4 : 3.5, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.stroke()
+  }
+  ctx.strokeStyle = 'rgba(255,255,255,0.6)'
+  ctx.strokeRect(x + (cx - halfW) * k, y + (cy - halfH) * k, halfW * 2 * k, halfH * 2 * k)
+  ctx.restore()
+}

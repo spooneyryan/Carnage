@@ -1,0 +1,228 @@
+# Carnage
+
+Two armed cars, one very large arena, and never quite enough gas. There are
+no roads: just open ground, some rocks and concrete to hide behind, and a
+narrow, crooked way into the middle of a hill where the best weapons turn up.
+First to five wrecks wins, or whoever is ahead when six minutes run out.
+
+Two people play it on one keyboard (split screen), one against the computer,
+or two on two machines online. Built on
+[GameBase](https://github.com/spooneyryan/GameBase-public), linked from a
+clone of it beside this folder.
+
+## Play
+
+It needs Node 22.13 or later, and the .NET 10 SDK for the online server.
+GameBase is not on a public package registry: clone it so that it sits at
+`../GameBase/GameBase` from this folder, then build its packages once.
+
+```bash
+git clone https://github.com/spooneyryan/GameBase-public.git ../GameBase/GameBase
+```
+
+```bash
+cd ../GameBase/GameBase && npm install && npm run setup:clone
+```
+
+Then, back in this folder:
+
+```bash
+npm install
+```
+
+```bash
+npm run dev
+```
+
+Open the address Vite prints. The menu has a match between two computer
+drivers running behind it; pick an arena and one of:
+
+- **Two players · one keyboard.** The screen splits down the middle, red on
+  the left, blue on the right.
+- **Against the computer.** You drive red.
+- **Host an online game** and **Join an online game**: see below.
+
+### Driving
+
+Each car is 68 pixels long and an arena is thousands of pixels across (the
+Quarry is 6400 by 4400), so the camera follows your car and leans ahead of
+it. An arrow at the edge of the screen points at the other car and says how
+far away it is; the minimap in the corner shows the whole arena.
+
+The ground matters: tarmac grips, grass and sand drag, ice slides, mud bogs
+you down, an oil spill spins you round, and a pit wrecks you. Rock and
+concrete are solid.
+
+**Gas.** The tank empties while you hold the throttle, and slowly while you
+idle. Empty, you can only coast and steer. Gas cans turn up all over the
+arena; drive over one to top up. A wrecked car comes back three seconds later
+with a part-full tank.
+
+### Weapons
+
+Every car has a machine gun that fires straight ahead, for ever. Everything
+else is a pickup that turns up on the arena's weapon spots, and now and then
+anywhere at all:
+
+| Pickup | |
+|---|---|
+| Spread shot | the gun fires five ways, for twelve seconds |
+| Reverse shot | the gun fires forwards and backwards, for twelve seconds |
+| Oil slick | three slicks to drop behind you; a car that drives into one spins |
+| Bomb | two bombs to drop behind you; each goes off when the other car comes near, or after four seconds |
+| Missile | two missiles that steer themselves at the other car |
+| Nitro | three bursts of speed |
+| Repair | mends 40 armour |
+| Gas | 45% of a tank |
+
+Oil, bombs, missiles and nitro are the **special**: one kind at a time, used
+with its own key. Picking up the same kind again adds charges; a different
+kind replaces it. A pickup you have no use for (gas with a full tank) stays
+where it is for the other car.
+
+**Shrines** are the rich spots, at the end of the narrow way into the hill.
+They hold missiles, bombs and the spread shot more often than anywhere else,
+and fill again after they are emptied.
+
+Ramming hurts too, both ways, in proportion to how hard you hit.
+
+### Keys
+
+| | One player | Left car | Right car |
+|---|---|---|---|
+| throttle | ↑ or W | W | ↑ |
+| brake, reverse | ↓ or S | S | ↓ |
+| steer | ← → or A D | A D | ← → |
+| fire the gun | Space or J | F | / or Numpad 0 |
+| use the special | Left Shift or K | G | . or Numpad . |
+| handbrake | Left Ctrl or L | Left Shift | Right Shift |
+
+Any of them can be changed under **Settings, Controls**. A gamepad works too:
+the right trigger (or A) drives, the left trigger brakes, the left stick or
+the d-pad steers, X or the right bumper fires, Y or the left bumper uses the
+special, and B is the handbrake.
+
+| Key | Does |
+|---|---|
+| Esc | pause |
+| M | mute |
+| F2 | frame rate counter (remembered) |
+| F3 | network stats, online |
+| F11, or the corner button | full screen |
+
+### Settings
+
+**Rules**: nearly every number the game plays by, from the wrecks to win, the
+time limit and armour to how fast the tank empties, how often gas and weapons
+turn up, and each weapon's damage, charges and duration. Online, the host's
+rules are the ones played. **Controls**: click a key to change it. **Display**:
+volume, camera zoom, screen shake, the minimap, a frame rate cap (60, 90 or
+120 a second) and your name online. All of it is kept in the browser.
+
+## Make it your own
+
+### The arena editor
+
+**Arena editor** on the menu. Paint the ground a tile at a time (a tile is
+40 pixels) with a brush, lines, rectangles, ellipses and a fill, in any of the
+ten kinds of ground including rock, concrete and pits. Place the two cars'
+starts (drag to aim them), the weapon spots, the gas spots and the shrines.
+A mirror (left to right, top to bottom, four ways or turned half round) gives
+everything a twin, for a fair arena. Undo and redo; resize up to 300 by 300
+tiles.
+
+The checks down the right say what would go wrong before you drive it: a car
+starting on rock, the two cars walled off from each other, a shrine nobody
+can reach, more patches of ground than the cars can feel. Click one to see
+where. **Test drive** drops you straight into a match on it against the
+computer, and Esc then **Back to the editor** brings you back where you were.
+
+**Save** keeps an arena in this browser by name (up to 60), and it appears in
+the menu's arena list. **Open** lists them to open, rename, copy and delete
+(with undo). **Download** and **Import** move one between browsers as a file;
+**Copy share link** puts the whole arena in a link. Start from blank or from
+either built-in arena. Unsaved work survives a closed tab.
+
+### The workshop
+
+**Workshop** on the menu, for how the game looks and sounds:
+
+- **Cars.** Art for car 1 and car 2, drawn nose to the right, in GameBase's
+  sprite editors: pixel art, or a full-resolution picture (start by painting
+  over the built-in buggy), or import a png, jpg, gif or webp.
+- **Pickups.** An icon for each of the eight.
+- **Sounds.** Every one of the fourteen sounds, in GameBase's sound designer.
+- **Explosions.** The four explosions, in GameBase's explosion designer.
+
+All of it is kept in this browser and is yours alone: online, the other
+player sees the cars from their own workshop. **Download all** and
+**Import** move a workshop between browsers.
+
+## Play online
+
+Online play needs the relay, a small .NET server that pairs two players and
+passes their inputs back and forth. It never runs the game: each browser runs
+the whole simulation and only the keys pressed cross the wire, so the two
+machines agree because they compute the same thing. A guess about the other
+player's keys that turns out wrong is rewound and replayed invisibly
+(rollback).
+
+**On one machine, to try it**, two browser windows side by side:
+
+```bash
+npm run build
+```
+
+```bash
+npm run serve
+```
+
+Open <http://localhost:5123> twice. In one choose **Host an online game**, in
+the other **Join an online game**. The joiner plays on the host's arena by the
+host's rules. (`npm run dev` works too while the relay is running: Vite passes
+the WebSocket through to it.)
+
+**On your home network**, the same with the server listening beyond this
+machine:
+
+```bash
+npm run serve:lan
+```
+
+The other player opens `http://<this machine's address>:5123`. Windows asks
+once whether to let the server through the firewall; allow it on private
+networks.
+
+**Over the internet**, the relay has to run somewhere both players can reach.
+The game finds the relay beside the page it was served from, so whoever hosts
+the page hosts the relay too.
+
+A **private** game stays out of the public list and gives a four-letter code
+to read out; the other player types it into **Join**.
+
+## How it is built
+
+| | |
+|---|---|
+| `src/sim/` | the simulation: arena, cars, fuel, weapons, pickups, wrecks and the clock. Deterministic (no clock, no `Math.random`, no `Math.sin`), so both machines compute the same match from the same seed and inputs. The cars are GameBase's racing rig, driving on the arena turned into a racing track's ground |
+| `src/sim/rules.ts` | every setting, with its range and default; the Rules page is built from it |
+| `src/sim/arena.ts`, `src/sim/arenas.ts` | the arena format and the two built-in arenas |
+| `src/bot.ts` | the computer driver |
+| `src/render/` | everything you see and hear. Reads the simulation, never changes it |
+| `src/net/session.ts` | GameBase's co-op session with rollback |
+| `src/editor/` | the arena editor (`editor/index.html`) |
+| `src/workshop/` | the workshop (`workshop/index.html`) |
+| `src/store.ts` | what is kept between visits: arenas, the workshop, settings, keys |
+| `host/` | the relay server, compiled from the GameBase clone |
+| `tests/` | the simulation against itself, the editor's arithmetic, and two players over simulated bad links |
+| `demos/` | the GameBase feature demos this project started with, still runnable |
+
+## Commands
+
+| | |
+|---|---|
+| `npm run dev` | the game, with hot reload |
+| `npm test` | the simulation, editor and two-player network tests |
+| `npm run build` | typecheck and build into `host/wwwroot` |
+| `npm run serve` | the built game and the relay on <http://localhost:5123> |
+| `npm run serve:lan` | the same, reachable from other machines on your network |

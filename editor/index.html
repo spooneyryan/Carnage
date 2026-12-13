@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Carnage · Arena editor</title>
+  </head>
+  <body>
+    <div class="ed">
+      <header class="ed-top">
+        <a class="ed-back" href="../">← Game</a>
+        <input id="name" class="ed-name" maxlength="60" spellcheck="false" aria-label="Arena name" />
+        <span id="dirty" class="ed-dirty"></span>
+        <div class="ed-actions">
+          <button type="button" id="new">New…</button>
+          <button type="button" id="open">Open…</button>
+          <button type="button" id="save" class="primary" title="Ctrl+S">Save</button>
+          <button type="button" id="copy">Save a copy</button>
+          <button type="button" id="download">Download</button>
+          <button type="button" id="import">Import…</button>
+          <input type="file" id="import-file" accept=".carnage-arena,.json,application/json" hidden />
+          <button type="button" id="share">Copy share link</button>
+          <button type="button" id="test" class="go">Test drive ▶</button>
+        </div>
+      </header>
+
+      <aside class="ed-rail">
+        <section>
+          <h2>Tools</h2>
+          <div id="tools" class="tool-grid"></div>
+        </section>
+        <section>
+          <h2>Ground</h2>
+          <div id="palette" class="palette"></div>
+        </section>
+        <section>
+          <h2>Brush</h2>
+          <label class="ed-field">Size <output id="size-out">3</output>
+            <input type="range" id="size" min="1" max="15" value="3" />
+          </label>
+          <label class="ed-check"><input type="checkbox" id="filled" checked /> Filled rectangles and ellipses</label>
+        </section>
+        <section>
+          <h2>Mirror</h2>
+          <select id="mirror"></select>
+          <p class="hint">Paints, spots and the cars' starts get twins, for a fair arena.</p>
+        </section>
+        <section>
+          <h2>Arena</h2>
+          <div class="ed-size">
+            <label class="ed-field">Width <input type="number" id="cols" min="24" max="300" /></label>
+            <label class="ed-field">Height <input type="number" id="rows" min="16" max="300" /></label>
+          </div>
+          <label class="ed-field">Base ground <select id="base"></select></label>
+          <button type="button" id="resize">Apply size</button>
+          <p class="hint">Tiles of 40 pixels; a car is 68 long. New edges take the base ground.</p>
+        </section>
+        <section class="ed-undo">
+          <button type="button" id="undo" title="Ctrl+Z">Undo</button>
+          <button type="button" id="redo" title="Ctrl+Y">Redo</button>
+          <button type="button" id="fit" title="0">Fit</button>
+        </section>
+      </aside>
+
+      <main class="ed-stage" id="stage">
+        <canvas id="board" aria-label="The arena being edited"></canvas>
+        <div id="status" class="ed-status"></div>
+      </main>
+
+      <aside class="ed-side">
+        <section>
+          <h2>Checks</h2>
+          <ul id="problems" class="problems"></ul>
+          <p id="counts" class="hint"></p>
+        </section>
+        <section>
+          <h2>Keys</h2>
+          <dl class="keys">
+            <dt>B L R E F I</dt><dd>brush, line, rectangle, ellipse, fill, pick ground</dd>
+            <dt>1 2</dt><dd>place car 1 or car 2: click, or drag to aim it</dd>
+            <dt>W G S X</dt><dd>weapon spot, gas spot, shrine, remove spots</dd>
+            <dt>[ ]</dt><dd>brush smaller, bigger</dd>
+            <dt>Alt + click</dt><dd>pick the ground under the pointer</dd>
+            <dt>wheel, + −</dt><dd>zoom</dd>
+            <dt>right drag, Space + drag</dt><dd>pan</dd>
+            <dt>0</dt><dd>fit the arena</dd>
+            <dt>Ctrl+Z, Ctrl+Y</dt><dd>undo, redo</dd>
+            <dt>Ctrl+S</dt><dd>save</dd>
+          </dl>
+        </section>
+      </aside>
+    </div>
+
+    <dialog id="new-dialog" class="ed-dialog">
+      <h2>New arena</h2>
+      <div class="ed-size">
+        <label class="ed-field">Width <input type="number" id="new-cols" min="24" max="300" value="150" /></label>
+        <label class="ed-field">Height <input type="number" id="new-rows" min="16" max="300" value="100" /></label>
+      </div>
+      <label class="ed-field">Ground <select id="new-base"></select></label>
+      <div class="row">
+        <button type="button" id="new-blank" class="primary">Blank arena</button>
+      </div>
+      <h3>Or start from a built-in one</h3>
+      <div id="new-builtins" class="row"></div>
+      <div class="row end"><button type="button" data-close>Cancel</button></div>
+    </dialog>
+
+    <dialog id="open-dialog" class="ed-dialog">
+      <h2>Your arenas</h2>
+      <p id="open-empty" class="hint">None saved yet. Save keeps an arena in this browser, by name; up to 60.</p>
+      <ul id="open-list" class="open-list"></ul>
+      <div class="row end"><button type="button" data-close>Close</button></div>
+    </dialog>
+
+    <div id="toast" class="toast" role="status" hidden></div>
+    <script type="module" src="../src/editor/main.ts"></script>
+  </body>
+</html>

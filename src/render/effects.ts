@@ -1,0 +1,230 @@
+// Everything that flies about and fades: explosions, smoke, sparks, skid
+// marks, scorch marks and the words that float up off a pickup. All of it is
+// presentation — it may use the wall clock and `Math.random`, and it may
+// differ between the two players' screens — and none of it reaches back into
+// the simulation. It is fed from the simulation's settled events and from
+// looking at where the cars are.
+
+import {
+  advanceBurst,
+  burstFrame,
+  createBurstPreset,
+  createBurstRuntime,
+  drawBurst,
+  normalizeBurst,
+  type BurstDefinition,
+  type BurstRuntime,
+} from '@ccllc/arcade/burst'
+import { BURST_SLOTS, type BurstSlot, type Workshop } from '../store.js'
+
+/** A top-down explosion: the side-view presets without their gravity. */
+function flat(name: string, overrides: Record<string, unknown> = {}): BurstDefinition {
+  const preset = createBurstPreset(name)
+  return normalizeBurst({ ...preset, ...overrides, layers: preset.layers.map((layer) => ({ ...layer, gravity: 0 })) })
+}
+
+export const BURST_LABELS: Record<BurstSlot, string> = {
+  small: 'Missile hit',
+  big: 'Bomb',
+  car: 'Car wrecked',
+  spark: 'Bullet hit',
+}
+
+/** The default for each slot, and how much bigger than design size it is drawn. */
+export function defaultBurst(slot: BurstSlot): BurstDefinition {
+  switch (slot) {
+    case 'small': return flat('Blast', { name: 'Missile hit' })
+    case 'big': return flat('Blast', { name: 'Bomb' })
+    case 'car': return flat('Debris', { name: 'Car wrecked' })
+    case 'spark': return flat('Sparkle', { name: 'Bullet hit' })
+  }
+}
+export const BURST_SCALE: Record<BurstSlot, number> = { small: 1.7, big: 3.2, car: 2.6, spark: 0.45 }
+
+interface Live {
+  runtime: BurstRuntime
+  x: number
+  y: number
+  scale: number
+}
+
+interface Particle {
+  x: number
+  y: number
+  vx: number
+  vy: number
+  life: number
+  max: number
+  size: number
+  grow: number
+  colour: string
+  kind: 'smoke' | 'spark' | 'fire'
+}
+
+interface Skid {
+  x0: number
+  y0: number
+  x1: number
+  y1: number
+  age: number
+}
+
+interface Scorch {
+  x: number
+  y: number
+  r: number
+  age: number
+}
+
+interface Float {
+  x: number
+  y: number
+  text: string
+  colour: string
+  age: number
+}
+
+const MAX_PARTICLES = 900
+const MAX_SKIDS = 2400
+const MAX_SCORCH = 60
+
+export interface Effects {
+  burst(slot: BurstSlot, x: number, y: number, extra?: number): void
+  puff(x: number, y: number, kind: Particle['kind'], vx?: number, vy?: number, size?: number): void
+  sparks(x: number, y: number, count: number, colour?: string): void
+  skid(x0: number, y0: number, x1: number, y1: number): void
+  scorch(x: number, y: number, r: number): void
+  float(x: number, y: number, text: string, colour: string): void
+  advance(dt: number): void
+  drawUnder(ctx: CanvasRenderingContext2D): void
+  drawOver(ctx: CanvasRenderingContext2D): void
+  use(workshop: Workshop): void
+  clear(): void
+}
+
+export function createEffects(): Effects {
+  const designs = new Map<BurstSlot, BurstDefinition>()
+  for (const slot of BURST_SLOTS) designs.set(slot, defaultBurst(slot))
+  const live: Live[] = []
+  const particles: Particle[] = []
+  const skids: Skid[] = []
+  const scorches: Scorch[] = []
+  const floats: Float[] = []
+
+  return {
+    burst(slot, x, y, extra = 1) {
+      const design = designs.get(slot)
+      if (!design) return
+      live.push({ runtime: createBurstRuntime(design, 0, 0), x, y, scale: BURST_SCALE[slot] * extra })
+    },
+    puff(x, y, kind, vx = 0, vy = 0, size = 8) {
+      if (particles.length >= MAX_PARTICLES) particles.shift()
+      const max = kind === 'smoke' ? 0.9 + Math.random() * 0.6 : kind === 'fire' ? 0.35 : 0.3
+      particles.push({
+        x, y, vx: vx + (Math.random() - 0.5) * 30, vy: vy + (Math.random() - 0.5) * 30,
+        life: max, max, size, grow: kind === 'smoke' ? 22 : -8,
+        colour: kind === 'smoke' ? '#3a3a40' : kind === 'fire' ? '#ff8a2a' : '#ffe9a0', kind,
+      })
+    },
+    sparks(x, y, count, colour = '#ffe9a0') {
+      for (let i = 0; i < count; i += 1) {
+        if (particles.length >= MAX_PARTICLES) particles.shift()
+        const a = Math.random() * Math.PI * 2
+        const s = 120 + Math.random() * 380
+        particles.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 0.25, max: 0.25, size: 2.5, grow: -6, colour, kind: 'spark' })
+      }
+    },
+    skid(x0, y0, x1, y1) {
+      if (skids.length >= MAX_SKIDS) skids.shift()
+      skids.push({ x0, y0, x1, y1, age: 0 })
+    },
+    scorch(x, y, r) {
+      if (scorches.length >= MAX_SCORCH) scorches.shift()
+      scorches.push({ x, y, r, age: 0 })
+    },
+    float(x, y, text, colour) {
+      floats.push({ x, y, text, colour, age: 0 })
+    },
+    advance(dt) {
+      for (let i = live.length - 1; i >= 0; i -= 1) if (!advanceBurst(live[i]!.runtime, dt)) live.splice(i, 1)
+      let kept = 0
+      for (const p of particles) {
+        p.life -= dt
+        if (p.life <= 0) continue
+        p.x += p.vx * dt
+        p.y += p.vy * dt
+        const drag = p.kind === 'spark' ? 4 : 1.6
+        p.vx -= p.vx * drag * dt
+        p.vy -= p.vy * drag * dt
+        p.size = Math.max(0.5, p.size + p.grow * dt)
+        particles[kept] = p
+        kept += 1
+      }
+      particles.length = kept
+      for (const s of skids) s.age += dt
+      while (skids.length > 0 && skids[0]!.age > 25) skids.shift()
+      for (const s of scorches) s.age += dt
+      while (scorches.length > 0 && scorches[0]!.age > 40) scorches.shift()
+      for (const f of floats) f.age += dt
+      while (floats.length > 0 && floats[0]!.age > 1.3) floats.shift()
+    },
+    drawUnder(ctx) {
+      for (const s of scorches) {
+        const fade = Math.max(0, 1 - s.age / 40)
+        const g = ctx.createRadialGradient(s.x, s.y, 0, s.x, s.y, s.r)
+        g.addColorStop(0, `rgba(10,8,6,${0.55 * fade})`)
+        g.addColorStop(1, 'rgba(10,8,6,0)')
+        ctx.fillStyle = g
+        ctx.beginPath()
+        ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2)
+        ctx.fill()
+      }
+      ctx.lineCap = 'round'
+      ctx.lineWidth = 7
+      for (const s of skids) {
+        ctx.strokeStyle = `rgba(20,16,12,${0.32 * Math.max(0, 1 - s.age / 25)})`
+        ctx.beginPath()
+        ctx.moveTo(s.x0, s.y0)
+        ctx.lineTo(s.x1, s.y1)
+        ctx.stroke()
+      }
+    },
+    drawOver(ctx) {
+      for (const p of particles) {
+        const t = p.life / p.max
+        ctx.globalAlpha = p.kind === 'smoke' ? 0.5 * t : t
+        ctx.fillStyle = p.colour
+        ctx.beginPath()
+        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2)
+        ctx.fill()
+      }
+      ctx.globalAlpha = 1
+      for (const b of live) {
+        ctx.save()
+        ctx.translate(b.x, b.y)
+        drawBurst(ctx, burstFrame(b.runtime), { scale: b.scale })
+        ctx.restore()
+      }
+      ctx.textAlign = 'center'
+      ctx.font = '800 20px system-ui, sans-serif'
+      for (const f of floats) {
+        ctx.globalAlpha = Math.max(0, 1 - f.age / 1.3)
+        ctx.fillStyle = '#000'
+        ctx.fillText(f.text, f.x + 2, f.y - f.age * 50 + 2)
+        ctx.fillStyle = f.colour
+        ctx.fillText(f.text, f.x, f.y - f.age * 50)
+      }
+      ctx.globalAlpha = 1
+    },
+    use(workshop) {
+      for (const slot of BURST_SLOTS) designs.set(slot, workshop.bursts[slot] ? normalizeBurst(workshop.bursts[slot]) : defaultBurst(slot))
+    },
+    clear() {
+      live.length = 0
+      particles.length = 0
+      skids.length = 0
+      scorches.length = 0
+      floats.length = 0
+    },
+  }
+}

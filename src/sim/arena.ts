@@ -1,0 +1,366 @@
+// THE ARENA: the ground a match is played on, as a document and as a world.
+//
+// There are no roads. An arena is a big grid of tiles, each one a kind of
+// ground (dirt, grass, tarmac, sand, ice, mud, oil, a pit) or something solid
+// (rock, concrete), plus the places things appear: two starting spots, the
+// spots weapons and gas cans spawn on, and shrines — the rich spots worth
+// fighting your way down a narrow path for.
+//
+// The ground is read by GameBase's racing rig, not by anything of ours: the
+// grid becomes a racing track whose surface patches are runs of tiles, so
+// every wheel of every car feels the same grip and drag the racing pack's
+// own tracks give. The route a racing track insists on is a speck in the
+// middle with the arena's own ground under it; nothing here laps.
+
+import {
+  RACING_DIRT,
+  RACING_GRASS,
+  RACING_HOLE,
+  RACING_ICE,
+  RACING_OIL,
+  RACING_SAND,
+  RACING_TARMAC,
+  RACING_WATER,
+  buildRacingTrack,
+  type RacingBuiltRoute,
+  normalizeRacingTrack,
+} from '@ccllc/arcade/racing'
+
+/** Pixels on a side of one tile. Fixed: an arena saved today opens the same tomorrow. */
+export const TILE = 40
+
+export const MIN_COLS = 24
+export const MAX_COLS = 300
+export const MIN_ROWS = 16
+export const MAX_ROWS = 300
+
+export interface GroundKind {
+  char: string
+  name: string
+  /** The racing surface code the wheels read; -1 for a solid. */
+  surface: number
+  solid: boolean
+  /** Shown in the editor's palette. */
+  colour: string
+}
+
+/**
+ * Every tile there is, keyed by the one character an arena stores it as.
+ * Digits are never tile characters: the row encoding uses them for counts.
+ */
+export const GROUND: readonly GroundKind[] = [
+  { char: 'd', name: 'Dirt', surface: RACING_DIRT, solid: false, colour: '#8a6a44' },
+  { char: 'g', name: 'Grass', surface: RACING_GRASS, solid: false, colour: '#4c7a37' },
+  { char: 't', name: 'Tarmac', surface: RACING_TARMAC, solid: false, colour: '#4a4d55' },
+  { char: 's', name: 'Sand', surface: RACING_SAND, solid: false, colour: '#c9a96a' },
+  { char: 'i', name: 'Ice', surface: RACING_ICE, solid: false, colour: '#bfe6f5' },
+  { char: 'w', name: 'Mud', surface: RACING_WATER, solid: false, colour: '#5a4a35' },
+  { char: 'o', name: 'Oil spill', surface: RACING_OIL, solid: false, colour: '#17161b' },
+  { char: 'p', name: 'Pit', surface: RACING_HOLE, solid: false, colour: '#050506' },
+  { char: '#', name: 'Rock', surface: -1, solid: true, colour: '#6d6761' },
+  { char: 'c', name: 'Concrete', surface: -1, solid: true, colour: '#a9a59c' },
+]
+
+const BY_CHAR = new Map(GROUND.map((kind, index) => [kind.char, index]))
+export const PIT = BY_CHAR.get('p')!
+export const groundIndex = (char: string): number => BY_CHAR.get(char) ?? 0
+
+export type SpotKind = 'power' | 'gas' | 'shrine'
+export const SPOT_KINDS: readonly SpotKind[] = ['power', 'gas', 'shrine']
+
+export interface Spot {
+  kind: SpotKind
+  x: number
+  y: number
+}
+
+export interface Spawn {
+  x: number
+  y: number
+  /** Degrees, clockwise from east. */
+  angle: number
+}
+
+/** An arena as it is saved, shared and sent to the other player. */
+export interface ArenaDoc {
+  name: string
+  cols: number
+  rows: number
+  /** The ground a blank arena is made of, and what a pit-free edit falls back to. */
+  base: string
+  /** One run-length encoded string per row: `40d3#` is forty dirt, three rock. */
+  ground: string[]
+  spawns: Spawn[]
+  spots: Spot[]
+}
+
+// -- the row encoding ---------------------------------------------------------
+
+export function encodeRow(cells: ArrayLike<number>, from: number, length: number): string {
+  let out = ''
+  let i = 0
+  while (i < length) {
+    const code = cells[from + i]!
+    let run = 1
+    while (i + run < length && cells[from + i + run] === code) run += 1
+    out += (run > 1 ? String(run) : '') + (GROUND[code]?.char ?? 'd')
+    i += run
+  }
+  return out
+}
+
+/** Decode one row into `out`, padding or cutting it to `length` with `fill`. */
+export function decodeRow(text: string, out: Uint8Array, from: number, length: number, fill: number): void {
+  let i = 0
+  let count = ''
+  for (const char of text) {
+    if (char >= '0' && char <= '9') {
+      count += char
+      continue
+    }
+    const code = BY_CHAR.has(char) ? BY_CHAR.get(char)! : fill
+    const run = Math.min(count ? Number(count) : 1, length - i)
+    for (let k = 0; k < run; k += 1) out[from + i + k] = code
+    i += run
+    count = ''
+    if (i >= length) return
+  }
+  for (; i < length; i += 1) out[from + i] = fill
+}
+
+export function decodeGround(doc: ArenaDoc): Uint8Array {
+  const cells = new Uint8Array(doc.cols * doc.rows)
+  const fill = groundIndex(doc.base)
+  for (let row = 0; row < doc.rows; row += 1) decodeRow(doc.ground[row] ?? '', cells, row * doc.cols, doc.cols, fill)
+  return cells
+}
+
+export function encodeGround(cells: ArrayLike<number>, cols: number, rows: number): string[] {
+  const out: string[] = []
+  for (let row = 0; row < rows; row += 1) out.push(encodeRow(cells, row * cols, cols))
+  return out
+}
+
+// -- normalizing --------------------------------------------------------------
+
+const clamp = (value: unknown, low: number, high: number, fallback: number): number => {
+  const n = Number(value)
+  return Number.isFinite(n) ? Math.min(high, Math.max(low, n)) : fallback
+}
+
+/**
+ * Repair anything into an arena. Like every format in GameBase, it repairs
+ * rather than refuses: an editor saves half-finished things, and a file with
+ * one bad spot should lose the spot, not the arena. Both machines run this
+ * on the host's payload, so it must give the same answer everywhere — no
+ * clock, no randomness, nothing but the input.
+ */
+export function normalizeArena(input: unknown): ArenaDoc {
+  const raw = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>
+  const cols = Math.round(clamp(raw.cols, MIN_COLS, MAX_COLS, 150))
+  const rows = Math.round(clamp(raw.rows, MIN_ROWS, MAX_ROWS, 100))
+  const baseChar = typeof raw.base === 'string' && BY_CHAR.has(raw.base) && !GROUND[BY_CHAR.get(raw.base)!]!.solid && raw.base !== 'p' ? raw.base : 'd'
+  const width = cols * TILE
+  const height = rows * TILE
+  const ground = (Array.isArray(raw.ground) ? raw.ground : []).slice(0, rows).map((row) => (typeof row === 'string' ? row.slice(0, cols * 4) : ''))
+  // Re-encoded, so a row too long, too short or with strange characters in
+  // it comes out exactly as long as the arena is wide.
+  const draft: ArenaDoc = { name: '', cols, rows, base: baseChar, ground, spawns: [], spots: [] }
+  const cells = decodeGround(draft)
+
+  const spawns = (Array.isArray(raw.spawns) ? raw.spawns : []).slice(0, 8).map((value, index): Spawn => {
+    const spawn = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
+    return {
+      x: Math.round(clamp(spawn.x, TILE, width - TILE, index === 0 ? width * 0.15 : width * 0.85)),
+      y: Math.round(clamp(spawn.y, TILE, height - TILE, height / 2)),
+      angle: Math.round(clamp(spawn.angle, -360, 360, index === 0 ? 0 : 180)),
+    }
+  })
+  while (spawns.length < 2) {
+    const first = spawns.length === 0
+    spawns.push({ x: Math.round(first ? width * 0.15 : width * 0.85), y: Math.round(height / 2), angle: first ? 0 : 180 })
+  }
+
+  const spots = (Array.isArray(raw.spots) ? raw.spots : []).slice(0, 200).flatMap((value): Spot[] => {
+    const spot = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
+    const kind = SPOT_KINDS.includes(spot.kind as SpotKind) ? (spot.kind as SpotKind) : null
+    if (!kind) return []
+    return [{ kind, x: Math.round(clamp(spot.x, TILE / 2, width - TILE / 2, width / 2)), y: Math.round(clamp(spot.y, TILE / 2, height - TILE / 2, height / 2)) }]
+  })
+
+  return {
+    name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim().slice(0, 60) : 'Untitled arena',
+    cols,
+    rows,
+    base: baseChar,
+    ground: encodeGround(cells, cols, rows),
+    spawns,
+    spots,
+  }
+}
+
+export function blankArena(name = 'Untitled arena', cols = 150, rows = 100, base = 'd'): ArenaDoc {
+  const cells = new Uint8Array(cols * rows).fill(groundIndex(base))
+  return normalizeArena({
+    name,
+    cols,
+    rows,
+    base,
+    ground: encodeGround(cells, cols, rows),
+    spawns: [
+      { x: cols * TILE * 0.12, y: rows * TILE * 0.5, angle: 0 },
+      { x: cols * TILE * 0.88, y: rows * TILE * 0.5, angle: 180 },
+    ],
+    spots: [
+      { kind: 'power', x: cols * TILE * 0.5, y: rows * TILE * 0.3 },
+      { kind: 'power', x: cols * TILE * 0.5, y: rows * TILE * 0.7 },
+      { kind: 'gas', x: cols * TILE * 0.3, y: rows * TILE * 0.5 },
+      { kind: 'gas', x: cols * TILE * 0.7, y: rows * TILE * 0.5 },
+    ],
+  })
+}
+
+// -- the world: an arena built for the simulation ------------------------------
+
+export interface ArenaWorld {
+  doc: ArenaDoc
+  cols: number
+  rows: number
+  width: number
+  height: number
+  /** Index into GROUND, one per tile. */
+  cells: Uint8Array
+  /** 1 where a tile is solid. */
+  solid: Uint8Array
+  /** The racing track the wheels read. */
+  track: RacingBuiltRoute
+  spawns: Spawn[]
+  power: Spot[]
+  gas: Spot[]
+  shrines: Spot[]
+  /** How many rectangles the ground came to, and how many the track could keep. */
+  patches: number
+  dropped: number
+}
+
+/** The racing pack keeps at most this many surface patches on a track. */
+export const MAX_PATCHES = 1000
+
+/**
+ * Turn the grid into rectangles of one surface each, greedily: run right,
+ * then grow down while the whole run below matches. The base ground needs
+ * none — it is the track's offroad — and a solid needs none, since nothing
+ * drives on it.
+ */
+export function groundPatches(cells: Uint8Array, cols: number, rows: number, base: number): Array<{ code: number; col: number; row: number; w: number; h: number }> {
+  const done = new Uint8Array(cols * rows)
+  const out: Array<{ code: number; col: number; row: number; w: number; h: number }> = []
+  for (let row = 0; row < rows; row += 1) {
+    for (let col = 0; col < cols; col += 1) {
+      const at = row * cols + col
+      const code = cells[at]!
+      if (done[at] || code === base || GROUND[code]!.solid) continue
+      let w = 1
+      while (col + w < cols && !done[at + w] && cells[at + w] === code) w += 1
+      let h = 1
+      grow: while (row + h < rows) {
+        const below = (row + h) * cols + col
+        for (let k = 0; k < w; k += 1) if (done[below + k] || cells[below + k] !== code) break grow
+        h += 1
+      }
+      for (let dy = 0; dy < h; dy += 1) done.fill(1, (row + dy) * cols + col, (row + dy) * cols + col + w)
+      out.push({ code, col, row, w, h })
+    }
+  }
+  return out
+}
+
+export function buildArena(input: unknown): ArenaWorld {
+  const doc = normalizeArena(input)
+  const { cols, rows } = doc
+  const width = cols * TILE
+  const height = rows * TILE
+  const cells = decodeGround(doc)
+  const solid = new Uint8Array(cells.length)
+  for (let i = 0; i < cells.length; i += 1) solid[i] = GROUND[cells[i]!]!.solid ? 1 : 0
+  const base = groundIndex(doc.base)
+  const baseSurface = GROUND[base]!.surface
+
+  const rects = groundPatches(cells, cols, rows, base)
+  const kept = rects.slice(0, MAX_PATCHES)
+  const patches = kept.map((rect, index) => ({
+    id: `g${index}`,
+    x: (rect.col + rect.w / 2) * TILE,
+    y: (rect.row + rect.h / 2) * TILE,
+    shape: 'rect',
+    length: rect.w * TILE,
+    width: rect.h * TILE,
+    angle: 0,
+    surface: GROUND[rect.code]!.surface,
+  }))
+
+  // The route a racing track must have: a small loop in the middle, as
+  // narrow as the format allows, open on both sides, made of the base ground.
+  const cx = width / 2
+  const cy = height / 2
+  const spec = normalizeRacingTrack({
+    name: doc.name,
+    flavour: 'circuit',
+    offroad: baseSurface,
+    bounds: { x: 0, y: 0, w: width, h: height, beyond: 'wall' },
+    route: {
+      width: 8,
+      verge: 0,
+      edge: 'open',
+      surface: baseSurface,
+      nodes: [{ x: cx - 30, y: cy - 20 }, { x: cx + 30, y: cy - 20 }, { x: cx, y: cy + 30 }],
+    },
+    patches,
+  })
+
+  return {
+    doc,
+    cols,
+    rows,
+    width,
+    height,
+    cells,
+    solid,
+    track: buildRacingTrack(spec),
+    spawns: doc.spawns,
+    power: doc.spots.filter((spot) => spot.kind === 'power'),
+    gas: doc.spots.filter((spot) => spot.kind === 'gas'),
+    shrines: doc.spots.filter((spot) => spot.kind === 'shrine'),
+    patches: rects.length,
+    dropped: rects.length - kept.length,
+  }
+}
+
+/** The tile index under a point, or -1 off the arena. */
+export function tileAt(world: ArenaWorld, x: number, y: number): number {
+  const col = Math.floor(x / TILE)
+  const row = Math.floor(y / TILE)
+  if (col < 0 || row < 0 || col >= world.cols || row >= world.rows) return -1
+  return row * world.cols + col
+}
+
+export function solidAt(world: ArenaWorld, x: number, y: number): boolean {
+  const at = tileAt(world, x, y)
+  return at < 0 || world.solid[at] === 1
+}
+
+/** Whether a disc fits on open ground: used to keep spawns out of walls. */
+export function discClear(world: ArenaWorld, x: number, y: number, radius: number): boolean {
+  const c0 = Math.floor((x - radius) / TILE)
+  const c1 = Math.floor((x + radius) / TILE)
+  const r0 = Math.floor((y - radius) / TILE)
+  const r1 = Math.floor((y + radius) / TILE)
+  for (let row = r0; row <= r1; row += 1) {
+    for (let col = c0; col <= c1; col += 1) {
+      if (col < 0 || row < 0 || col >= world.cols || row >= world.rows) return false
+      const at = row * world.cols + col
+      if (world.solid[at] || world.cells[at] === PIT) return false
+    }
+  }
+  return true
+}

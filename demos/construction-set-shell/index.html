@@ -1,0 +1,413 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Construction-set shell · GameBase demo</title>
+    <link rel="stylesheet" href="../../src/styles.css" />
+  </head>
+  <body>
+    <main class="guide">
+      <div class="demo-top"><p class="eyebrow">Feature demo</p><a class="back" href="../../">All demos</a></div>
+      <h1>Construction-set shell</h1>
+      <p class="lede">The frame every GameBase construction set wears: a document bar over a shelf, palette | stage | inspector rails, the shared key table with its own help sheet, the shared preferences, and Test and Present.</p>
+      <section class="stage" aria-label="Runnable demo"><style>#studio-root { height: 620px; border: 1px solid #2c3446; border-radius: 8px; overflow: hidden; } #studio-root .shell { height: 100%; } .sky-stage { display: block; width: 100%; height: 100%; touch-action: none; } .sky-tools { display: flex; flex-direction: column; gap: 4px; } .sky-tools [aria-pressed="true"] { outline: 2px solid currentColor; }</style><div id="studio-root"></div></section>
+      <section class="guide-section"><h2>What it does</h2><p>This focused page loads the exact public module selected for Construction-set shell and makes its available runtime surface visible. It is intentionally isolated from every other optional demo.</p></section>
+      <section class="guide-section"><h2>Run it</h2><p>From the project root, run <code>npm install</code> once and then <code>npm run dev</code>. Return to this page from the demo index.</p></section>
+      <section class="guide-section"><h2>How it works</h2><p>The complete source is <a href="./demo.tsx">beside this page</a> and reproduced below. The import uses a supported package entry point rather than a repository path.</p><pre><code>// The construction-set shell: the frame every GameBase construction set
+// wears, around the smallest set that uses all of it -- stars you place on a
+// sky, then watch it turn. Replace the sky with your own document and keep
+// the rest; GameBase's docs/SHELL.md is the standard this follows.
+//
+// What each piece is for:
+//   DocumentBar        name, Save, Open..., Import, Export, Share link and the
+//                      shelf, over one document session (Ctrl+S, Ctrl+O).
+//   Workspace          palette | stage | inspector; the rails resize, fold and
+//                      stack, and their widths live in the preferences.
+//   shellBindings      the keys every GameBase set shares. Add your own beside
+//                      them and let keymapConflicts refuse a clash.
+//   HelpSheet          rendered from that same table, so it cannot drift.
+//   defineShellSettings + SettingsSheet
+//                      the shared preferences, plus any of your own.
+//   Test, Present      T and Shift+T; Esc back, P pause, . step, Enter again.
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { createDocumentSession, createHistory, createLoop, defineFields, defineFormat, defineLibrary } from "@ccllc/arcade/core";
+import { SHELL_DOCUMENT_SHORTCUTS, createEditorCommands, createKeymap, createSelection, defineShellSettings, keymapConflicts, shellBindings } from "@ccllc/arcade/editor";
+import { createDisplay, createPresentation, type Display } from "@ccllc/arcade/platform";
+import { DocumentBar, FieldsPanel, HelpSheet, RailSection, SettingsSheet, Shell, Workspace, useDocumentSession, useNotice, useShellKeymap, useShellSettings } from "@ccllc/studio";
+import "@ccllc/studio/styles.css";
+
+// -- the document: what a person makes, saves and shares --------------------------
+
+type Star = { id: string; x: number; y: number; size: number; color: string };
+type Sky = { format: string; version: number; savedAt: string; name: string; spin: number; stars: Star[] };
+
+const WIDTH = 640;
+const HEIGHT = 400;
+const COLORS = ["#f8f06b", "#42f5ec", "#ff45df", "#66f59a", "#ffffff"];
+let made = 0;
+const newId = () =&gt; "star-" + Date.now().toString(36) + "-" + (made += 1).toString(36);
+const clamp = (value: unknown, low: number, high: number, fallback: number) =&gt; {
+  const n = Number(value);
+  return Number.isFinite(n) ? Math.min(high, Math.max(low, n)) : fallback;
+};
+
+// Whatever arrives -- a file, a link, an old save -- leaves here valid.
+function cleanStar(raw: unknown, index: number): Star {
+  const star = (raw &amp;&amp; typeof raw === "object" ? raw : {}) as Record&lt;string, unknown&gt;;
+  return {
+    id: typeof star.id === "string" &amp;&amp; star.id ? star.id : "star-" + index,
+    x: clamp(star.x, 0, WIDTH, WIDTH / 2),
+    y: clamp(star.y, 0, HEIGHT, HEIGHT / 2),
+    size: clamp(star.size, 1, 12, 3),
+    color: typeof star.color === "string" &amp;&amp; /^#[0-9a-f]{6}$/i.test(star.color) ? star.color : COLORS[index % COLORS.length] ?? "#ffffff",
+  };
+}
+
+// The format name is permanent once anything is saved under it.
+const format = defineFormat&lt;Sky&gt;({
+  format: "my-game.sky",
+  version: 1,
+  sanitize: (raw) =&gt; ({
+    name: typeof raw?.name === "string" &amp;&amp; raw.name.trim() ? raw.name.trim().slice(0, 60) : "Untitled sky",
+    spin: clamp(raw?.spin, -90, 90, 12),
+    stars: (Array.isArray(raw?.stars) ? raw.stars : []).slice(0, 200).map(cleanStar),
+  }),
+});
+const library = defineLibrary({ format, key: "my-game.skies.v1", draftKey: "my-game.sky-draft.v1", limit: 20 });
+const session = createDocumentSession({ format, library, blank: () =&gt; format.create({ name: "Untitled sky", spin: 12, stars: [] }) });
+
+const ring = (count: number, radius: number) =&gt;
+  Array.from({ length: count }, (_, i) =&gt; cleanStar({ id: newId(), x: WIDTH / 2 + Math.cos((i / count) * Math.PI * 2) * radius, y: HEIGHT / 2 + Math.sin((i / count) * Math.PI * 2) * radius, size: 2 + (i % 3) }, i));
+const RING = format.create({ name: "A ring", spin: 20, stars: ring(12, 140) });
+const DIPPER = format.create({
+  name: "The Dipper",
+  spin: 6,
+  stars: [[180, 140], [240, 150], [290, 175], [340, 200], [350, 260], [440, 270], [450, 205]].map(([x, y], i) =&gt; cleanStar({ id: newId(), x, y, size: 4, color: "#f8f06b" }, i)),
+});
+const SAMPLES = [
+  { id: "ring", name: "A ring", summary: "Twelve stars in a circle", document: RING },
+  { id: "dipper", name: "The Dipper", summary: "Seven stars, turning slowly", document: DIPPER },
+];
+const describe = (sky: Sky) =&gt; sky.stars.length + (sky.stars.length === 1 ? " star" : " stars") + " · spin " + sky.spin + "°/s";
+
+const STAR_FIELDS = defineFields([{ title: "Star", fields: [
+  { key: "x", label: "X", type: "range", min: 0, max: WIDTH, step: 1, unit: " px" },
+  { key: "y", label: "Y", type: "range", min: 0, max: HEIGHT, step: 1, unit: " px" },
+  { key: "size", label: "Size", type: "range", min: 1, max: 12, step: 1, unit: " px" },
+  { key: "color", label: "Colour", type: "color", fallback: "#ffffff" },
+] }]);
+const SKY_FIELDS = defineFields([{ title: "Sky", fields: [
+  { key: "spin", label: "Spin", type: "range", min: -90, max: 90, step: 1, unit: "°/s" },
+] }]);
+
+// -- preferences: the shared ones, and one of this set's own ---------------------
+
+const settings = defineShellSettings&lt;{ twinkle: boolean }&gt;({
+  namespace: "my-game.shell",
+  fields: { twinkle: { type: "boolean", default: true } },
+});
+
+// -- drawing ------------------------------------------------------------------------
+
+function drawSky(display: Display, stars: readonly Star[], options: { angle?: number; time?: number; selected?: ReadonlySet&lt;string&gt; } = {}) {
+  const { context, viewport } = display;
+  display.clear("#05060c");
+  context.save();
+  context.translate(viewport.offsetX, viewport.offsetY);
+  context.scale(viewport.scale, viewport.scale);
+  context.translate(WIDTH / 2, HEIGHT / 2);
+  context.rotate(options.angle ?? 0);
+  context.translate(-WIDTH / 2, -HEIGHT / 2);
+  for (const star of stars) {
+    context.globalAlpha = options.time === undefined ? 1 : 0.7 + 0.3 * Math.sin(options.time * 4 + star.x);
+    context.fillStyle = star.color;
+    context.beginPath();
+    context.arc(star.x, star.y, star.size, 0, Math.PI * 2);
+    context.fill();
+    if (options.selected?.has(star.id)) {
+      context.globalAlpha = 1;
+      context.strokeStyle = "#ffffff";
+      context.setLineDash([4, 3]);
+      context.beginPath();
+      context.arc(star.x, star.y, star.size + 5, 0, Math.PI * 2);
+      context.stroke();
+      context.setLineDash([]);
+    }
+  }
+  context.restore();
+}
+
+const starAt = (stars: readonly Star[], x: number, y: number) =&gt;
+  [...stars].reverse().find((star) =&gt; Math.hypot(star.x - x, star.y - y) &lt;= star.size + 6) ?? null;
+
+// -- the editor's stage -----------------------------------------------------------
+
+function EditStage(props: {
+  stars: readonly Star[];
+  selected: readonly string[];
+  placing: boolean;
+  onPlace: (x: number, y: number) =&gt; void;
+  onPick: (id: string | null, extend: boolean) =&gt; void;
+  onDrag: (dx: number, dy: number) =&gt; void;
+  onDragEnd: () =&gt; void;
+}) {
+  const canvas = useRef&lt;HTMLCanvasElement&gt;(null);
+  const display = useRef&lt;Display | null&gt;(null);
+  const drag = useRef&lt;{ x: number; y: number } | null&gt;(null);
+  const draw = useCallback(() =&gt; {
+    if (display.current) drawSky(display.current, props.stars, { selected: new Set(props.selected) });
+  }, [props.stars, props.selected]);
+  useEffect(() =&gt; {
+    if (!canvas.current) return;
+    const d = createDisplay(canvas.current, { designWidth: WIDTH, designHeight: HEIGHT, mode: "letterbox" });
+    display.current = d;
+    return () =&gt; { d.destroy(); display.current = null; };
+  }, []);
+  useEffect(() =&gt; { draw(); return display.current?.subscribe(draw); }, [draw]);
+  const world = (clientX: number, clientY: number) =&gt; display.current?.toWorld(clientX, clientY) ?? { x: 0, y: 0 };
+  return (
+    &lt;canvas
+      ref={canvas}
+      className="sky-stage"
+      aria-label="The sky"
+      onPointerDown={(event) =&gt; {
+        const point = world(event.clientX, event.clientY);
+        if (props.placing) { props.onPlace(point.x, point.y); return; }
+        const hit = starAt(props.stars, point.x, point.y);
+        props.onPick(hit ? hit.id : null, event.shiftKey);
+        if (hit) { drag.current = point; event.currentTarget.setPointerCapture(event.pointerId); }
+      }}
+      onPointerMove={(event) =&gt; {
+        if (!drag.current) return;
+        const point = world(event.clientX, event.clientY);
+        props.onDrag(point.x - drag.current.x, point.y - drag.current.y);
+        drag.current = point;
+      }}
+      onPointerUp={() =&gt; { if (drag.current) props.onDragEnd(); drag.current = null; }}
+    /&gt;
+  );
+}
+
+// -- playing: the sky, turning ------------------------------------------------------
+
+type PlayHost = { setPaused: (paused: boolean) =&gt; void; stepOnce: () =&gt; void };
+
+function PlayStage({ sky, twinkle, host }: { sky: Sky; twinkle: boolean; host: { current: PlayHost | null } }) {
+  const canvas = useRef&lt;HTMLCanvasElement&gt;(null);
+  useEffect(() =&gt; {
+    if (!canvas.current) return;
+    const d = createDisplay(canvas.current, { designWidth: WIDTH, designHeight: HEIGHT, mode: "letterbox" });
+    let angle = 0;
+    let time = 0;
+    const step = (seconds: number) =&gt; { angle += ((sky.spin * Math.PI) / 180) * seconds; time += seconds; };
+    const render = () =&gt; drawSky(d, sky.stars, { angle, time: twinkle ? time : undefined });
+    const loop = createLoop({ fixedStep: 1 / 60, update: step, render });
+    host.current = { setPaused: (paused) =&gt; loop.setPaused(paused), stepOnce: () =&gt; { step(1 / 60); render(); } };
+    loop.start();
+    return () =&gt; { loop.stop(); d.destroy(); host.current = null; };
+  }, [sky, twinkle, host]);
+  return &lt;canvas ref={canvas} className="sky-stage" aria-label="The sky, turning" /&gt;;
+}
+
+// -- the set --------------------------------------------------------------------------
+
+function SkyConstructionSet() {
+  const doc = useDocumentSession(session);
+  const preferences = useShellSettings(settings);
+  const [status, say] = useNotice();
+  const [mode, setMode] = useState&lt;"edit" | "play"&gt;("edit");
+  const [presenting, setPresenting] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const [run, setRun] = useState(0);
+  const [placing, setPlacing] = useState(false);
+  const [sheet, setSheet] = useState&lt;"help" | "settings" | null&gt;(null);
+  const [, redraw] = useState(0);
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+  const playHost = useRef&lt;PlayHost | null&gt;(null);
+  const presentation = useMemo(() =&gt; createPresentation(), []);
+  useEffect(() =&gt; () =&gt; presentation.destroy(), [presentation]);
+
+  const selection = useMemo(() =&gt; createSelection({ onChange: () =&gt; redraw((n) =&gt; n + 1) }), []);
+
+  // Undo over the whole document, one step per gesture. Every edit, undo and
+  // redo goes through show(), which remembers the document it handed the
+  // session; any other document -- opened, new, imported, a sample -- starts
+  // the undo stack afresh. (The history keeps serialized snapshots, so it
+  // cannot answer "is this mine?" by identity; this ref can.)
+  const history = useMemo(() =&gt; {
+    const h = createHistory&lt;Sky&gt;({ limit: 100, coalesceMs: 400 });
+    h.reset(session.state.doc);
+    h.subscribe(() =&gt; redraw((n) =&gt; n + 1));
+    return h;
+  }, []);
+  const shown = useRef(session.state.doc);
+  const show = useCallback((next: Sky) =&gt; { shown.current = next; session.update(next); }, []);
+  const write = useCallback((next: Sky, coalesceKey = "") =&gt; { history.commit(next, coalesceKey); show(next); }, [history, show]);
+  useEffect(() =&gt; {
+    if (doc.doc !== shown.current) { shown.current = doc.doc; history.reset(doc.doc); selection.clear(); }
+    selection.retain((id) =&gt; doc.doc.stars.some((star) =&gt; star.id === id));
+  }, [doc.doc, history, selection]);
+  const undo = useCallback(() =&gt; { const previous = history.undo(); if (previous) show(previous); }, [history, show]);
+  const redo = useCallback(() =&gt; { const next = history.redo(); if (next) show(next); }, [history, show]);
+
+  const commands = useMemo(() =&gt; createEditorCommands&lt;Star&gt;({
+    items: () =&gt; session.state.doc.stars,
+    replace: (stars, { coalesceKey }) =&gt; write({ ...session.state.doc, stars }, coalesceKey),
+    selection,
+    identify: (star) =&gt; star.id,
+    clone: (star) =&gt; ({ ...star, id: newId(), x: Math.min(WIDTH, star.x + 16), y: Math.max(0, star.y - 16) }),
+  }), [selection, write]);
+  const moveBy = useCallback((dx: number, dy: number, coalesceKey: string) =&gt; commands.update(
+    (star) =&gt; ({ ...star, x: clamp(star.x + dx, 0, WIDTH, star.x), y: clamp(star.y + dy, 0, HEIGHT, star.y) }),
+    { coalesceKey, reason: "move" },
+  ), [commands]);
+
+  const test = useCallback((present: boolean) =&gt; { setPresenting(present); setPaused(false); setRun((n) =&gt; n + 1); setMode("play"); }, []);
+  const leave = useCallback(() =&gt; { setMode("edit"); setPresenting(false); }, []);
+  useEffect(() =&gt; { playHost.current?.setPaused(paused); }, [paused, run]);
+
+  // The shared table, then this set's own key. A clash is a bug, so it throws.
+  const keymap = useMemo(() =&gt; {
+    const bindings = [
+      ...shellBindings({
+        mode: () =&gt; modeRef.current,
+        undo,
+        redo,
+        deleteSelected: () =&gt; { const n = commands.remove(); if (n) say("Removed " + n + (n === 1 ? " star" : " stars")); },
+        duplicateSelected: () =&gt; { commands.duplicate(); },
+        nudge: (dx, dy) =&gt; { moveBy(dx, dy, "nudge"); },
+        selectTool: () =&gt; setPlacing(false),
+        deselect: () =&gt; { setPlacing(false); selection.clear(); },
+        fullscreen: () =&gt; { void presentation.toggle(); },
+        test: () =&gt; test(false),
+        present: () =&gt; test(true),
+        leave,
+        togglePause: () =&gt; setPaused((value) =&gt; !value),
+        stepOnce: () =&gt; playHost.current?.stepOnce(),
+        restart: () =&gt; { setPaused(false); setRun((n) =&gt; n + 1); },
+        toggleHelp: () =&gt; setSheet((open) =&gt; (open === "help" ? null : "help")),
+      }),
+      { code: "KeyA", label: "A", description: "Add stars: click the sky to place one", group: "Tools", when: () =&gt; modeRef.current === "edit", run: () =&gt; setPlacing(true) },
+    ];
+    const clashes = keymapConflicts(bindings);
+    if (clashes.length &gt; 0) throw new Error("A key of this set shadows a shared one: " + clashes.map((clash) =&gt; clash.chord).join(", "));
+    return createKeymap(bindings);
+  }, [undo, redo, commands, moveBy, selection, presentation, test, leave, say]);
+  // Holds the keys while a sheet is open, except F1, which closes the help.
+  useShellKeymap(keymap);
+
+  const primary = commands.primaryItem();
+  const palette = (
+    &lt;RailSection title="Tools"&gt;
+      &lt;div className="sky-tools"&gt;
+        &lt;button type="button" aria-pressed={!placing} onClick={() =&gt; setPlacing(false)}&gt;Select &lt;kbd&gt;V&lt;/kbd&gt;&lt;/button&gt;
+        &lt;button type="button" aria-pressed={placing} onClick={() =&gt; setPlacing(true)}&gt;Add stars &lt;kbd&gt;A&lt;/kbd&gt;&lt;/button&gt;
+      &lt;/div&gt;
+      &lt;p className="shell-setting-note"&gt;{placing ? "Click the sky to place a star." : "Click a star to select it and drag to move it; Shift adds to the selection."}&lt;/p&gt;
+    &lt;/RailSection&gt;
+  );
+  const inspector = (
+    &lt;&gt;
+      &lt;RailSection title={selection.size &gt; 1 ? selection.size + " selected" : "Star"}&gt;
+        {primary ? (
+          &lt;FieldsPanel
+            schema={STAR_FIELDS}
+            document={primary}
+            onChange={(key, value) =&gt; commands.update((star) =&gt; (star.id === primary.id ? STAR_FIELDS.apply({ ...star }, key, value) : star), { coalesceKey: key + ":" + primary.id })}
+          /&gt;
+        ) : &lt;p className="shell-setting-note"&gt;Select a star to edit it.&lt;/p&gt;}
+      &lt;/RailSection&gt;
+      &lt;RailSection title="Sky"&gt;
+        &lt;FieldsPanel schema={SKY_FIELDS} document={doc.doc} onChange={(key, value) =&gt; write(SKY_FIELDS.apply({ ...doc.doc }, key, value), key)} /&gt;
+        &lt;p className="shell-setting-note"&gt;{describe(doc.doc)}&lt;/p&gt;
+      &lt;/RailSection&gt;
+    &lt;/&gt;
+  );
+  const modes = mode === "edit" ? (
+    &lt;&gt;
+      &lt;button type="button" disabled={!history.canUndo} onClick={undo}&gt;Undo&lt;/button&gt;
+      &lt;button type="button" disabled={!history.canRedo} onClick={redo}&gt;Redo&lt;/button&gt;
+      &lt;button type="button" className="studio-save" onClick={() =&gt; test(false)}&gt;Test&lt;/button&gt;
+      &lt;button type="button" onClick={() =&gt; test(true)}&gt;Present&lt;/button&gt;
+      &lt;button type="button" onClick={() =&gt; setSheet("help")}&gt;Help&lt;/button&gt;
+      &lt;button type="button" onClick={() =&gt; setSheet("settings")}&gt;Settings&lt;/button&gt;
+    &lt;/&gt;
+  ) : (
+    &lt;&gt;
+      &lt;button type="button" onClick={() =&gt; setPaused((value) =&gt; !value)}&gt;{paused ? "Carry on" : "Pause"}&lt;/button&gt;
+      &lt;button type="button" onClick={leave}&gt;Back to the editor&lt;/button&gt;
+    &lt;/&gt;
+  );
+
+  return (
+    &lt;&gt;
+      &lt;Shell
+        title="Sky Construction Set"
+        bar={&lt;DocumentBar session={session} describe={describe} samples={SAMPLES} notify={say} /&gt;}
+        modes={modes}
+        presenting={presenting}
+        playing={mode === "play"}
+        status={mode === "play" ? (paused ? "Paused · " : "") + "Esc back · P pause · . step · Enter again" : status}
+        textScale={preferences.textScale}
+      &gt;
+        {mode === "edit" ? (
+          &lt;Workspace settings={settings} palette={palette} inspector={inspector} stageMin={320}&gt;
+            &lt;EditStage
+              stars={doc.doc.stars}
+              selected={selection.ids}
+              placing={placing}
+              onPlace={(x, y) =&gt; { commands.add(cleanStar({ id: newId(), x, y, size: 3 }, doc.doc.stars.length), { select: true }); }}
+              onPick={(id, extend) =&gt; { if (!id) { if (!extend) selection.clear(); } else if (extend) selection.toggle(id); else if (!selection.has(id)) selection.set([id]); }}
+              onDrag={(dx, dy) =&gt; { moveBy(dx, dy, "drag:" + selection.ids.join()); }}
+              onDragEnd={() =&gt; history.breakCoalescing()}
+            /&gt;
+          &lt;/Workspace&gt;
+        ) : (
+          &lt;PlayStage key={run} sky={doc.doc} twinkle={preferences.twinkle} host={playHost} /&gt;
+        )}
+      &lt;/Shell&gt;
+      {sheet === "help" ? &lt;HelpSheet keymap={keymap} prepend={SHELL_DOCUMENT_SHORTCUTS} onClose={() =&gt; setSheet(null)} /&gt; : null}
+      {sheet === "settings" ? (
+        &lt;SettingsSheet settings={settings} onClose={() =&gt; setSheet(null)} display={false} sound={false} rates={false}&gt;
+          &lt;section&gt;
+            &lt;h3&gt;This set&lt;/h3&gt;
+            &lt;label className="shell-setting"&gt;
+              &lt;span&gt;Twinkle while testing&lt;/span&gt;
+              &lt;input type="checkbox" checked={preferences.twinkle} onChange={(event) =&gt; settings.set("twinkle", event.target.checked)} /&gt;
+            &lt;/label&gt;
+          &lt;/section&gt;
+        &lt;/SettingsSheet&gt;
+      ) : null}
+    &lt;/&gt;
+  );
+}
+
+// -- mount: a shared sky in the address first, then last time's draft, then a sample --
+
+try {
+  const shared = format.readShareFromLocation();
+  if (shared.document) session.openDocument(shared.document, { force: true });
+  else if (session.hasDraft()) session.restoreDraft();
+  else session.openDocument(RING, { force: true, dirty: false });
+} catch {
+  session.openDocument(RING, { force: true, dirty: false });
+}
+const root = document.querySelector("#studio-root");
+if (!root) throw new Error("Demo host is incomplete");
+createRoot(root).render(&lt;SkyConstructionSet /&gt;);
+</code></pre></section>
+      <section class="guide-section"><h2>Caveats</h2><ul>
+          <li><strong>required:</strong> Studio requires React 19 or newer and a bundler; it is not supported by the plain-ESM shell.</li>
+          <li><strong>required:</strong> Import @ccllc/studio/styles.css exactly once in the host.</li>
+          <li><strong>important:</strong> The shell's keys listen on the window. A set alone on its page needs nothing more; a page with anything else on it passes useShellKeymap an `enabled` flag. Keep a test that keymapConflicts over the whole table is empty, so a key of the set's own never shadows a shared one.</li>
+          <li><strong>important:</strong> Studio edits a copy and returns it through callbacks. The generated host remains responsible for persistence.</li>
+        </ul></section>
+      <section class="guide-section"><h2>Use it in your game</h2><p>Copy <code>demo.tsx</code> into your own source area, keep the public import, then replace the output element with your game state or editor host. Add one behavior at a time while keeping this page as a known-good comparison.</p></section>
+      <section class="guide-section"><h2>Read next</h2><p>Open the installed package's README for the complete contract. The generated <code>builder-selection.json</code> records why this package and any prerequisites were included.</p></section>
+    </main>
+    <script type="module" src="./demo.tsx"></script>
+  </body>
+</html>

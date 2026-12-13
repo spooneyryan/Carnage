@@ -1,0 +1,558 @@
+// THE PAGE: menus, the match loop, and the wiring between them.
+//
+// Four ways a match runs, one simulation under all of them:
+//
+//   attract  two computer drivers behind the menu, so the arena is alive
+//   local    two players, one keyboard, the screen split down the middle
+//   cpu      one player against the computer driver (src/bot.ts)
+//   online   GameBase's co-op session (src/net/session.ts): the session
+//            owns the clock and steps the simulation itself
+//
+// The first three step the simulation from GameBase's fixed-step loop. All
+// four draw from its render pass.
+
+import { createLoop } from '@ccllc/arcade/core'
+import { createDisplay, createPresentation } from '@ccllc/arcade/platform'
+import type { CoopLobby } from '@ccllc/coop'
+import { createBot, type Bot } from './bot.js'
+import { createFrameCap } from './render/frameCap.js'
+import { createHands, keyName, type Hands } from './controls.js'
+import { createViewHud, type ViewHud } from './hud.js'
+import { PICKUP_LABELS, drawPickupIcon } from './render/art.js'
+import { createRenderer, type View } from './render/renderer.js'
+import { createSession, type OnlineSession } from './net/session.js'
+import {
+  PICKUP_KINDS,
+  TPS,
+  buildMatch,
+  drainEvents,
+  normalizeSetup,
+  step,
+  type Input,
+  type MatchSetup,
+  type State,
+} from './sim/index.js'
+import { ACTIONS, ACTION_LABELS, arenaChoices, loadBindings, loadRules, loadWorkshop, preferences, readTestArena, type KeySet } from './store.js'
+import { buildControlsTab, buildDisplayTab, buildRulesTab } from './ui/settings.js'
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string): T => {
+  const found = document.getElementById(id)
+  if (!found) throw new Error(`Carnage: the page has no #${id}`)
+  return found as T
+}
+
+const canvas = $<HTMLCanvasElement>('game')
+const display = createDisplay(canvas, { mode: 'native', dprCap: 2 })
+const ctx = display.context
+const renderer = createRenderer()
+const presentation = createPresentation()
+presentation.bindButton($('fullscreen'))
+
+type Mode = 'attract' | 'local' | 'cpu' | 'online'
+let mode: Mode = 'attract'
+let state: State | null = null
+let hands: Hands[] = []
+let bots: Bot[] = []
+let huds: ViewHud[] = []
+let views: View[] = []
+let paused = false
+let muted = false
+let overAt = -1
+let session: OnlineSession | null = null
+let lastSetup: MatchSetup | null = null
+/** An arena sent from the editor to try out (`?test`), or null for a normal visit. */
+const testArena = new URLSearchParams(location.search).has('test') ? readTestArena() : null
+
+// -- screens ----------------------------------------------------------------------
+
+const screens = ['menu', 'lobby', 'settings', 'help', 'pause', 'results'] as const
+type Screen = (typeof screens)[number]
+
+function show(screen: Screen | null): void {
+  for (const id of screens) $(id).hidden = id !== screen
+  // The corner button would sit on the kill count; F11 still works in play.
+  $('fullscreen').hidden = screen === null
+  if (screen === null) canvas.focus({ preventScroll: true })
+}
+
+let toastTimer = 0
+function toast(text: string, ms = 2600): void {
+  const box = $('toast')
+  box.textContent = text
+  box.hidden = false
+  window.clearTimeout(toastTimer)
+  toastTimer = window.setTimeout(() => (box.hidden = true), ms)
+}
+
+// -- the arena list ----------------------------------------------------------------
+
+const arenaSelect = $<HTMLSelectElement>('arena-select')
+function fillArenas(): void {
+  arenaSelect.replaceChildren()
+  const choices = arenaChoices()
+  for (const choice of choices) {
+    const option = document.createElement('option')
+    option.value = choice.key
+    option.textContent = choice.key.startsWith('saved:') ? `${choice.name} (yours)` : choice.name
+    arenaSelect.append(option)
+  }
+  const wanted = preferences.get('arena')
+  arenaSelect.value = choices.some((c) => c.key === wanted) ? wanted : choices[0]!.key
+}
+arenaSelect.addEventListener('change', () => {
+  preferences.set('arena', arenaSelect.value)
+  startAttract()
+})
+
+function chosenSetup(): MatchSetup {
+  const choice = arenaChoices().find((c) => c.key === arenaSelect.value) ?? arenaChoices()[0]!
+  return normalizeSetup({ arena: choice.load(), rules: loadRules() })
+}
+
+// -- views and HUDs --------------------------------------------------------------------
+
+function layoutViews(): void {
+  const w = display.viewport.width
+  const h = display.viewport.height
+  if (mode === 'local') {
+    const half = Math.floor((w - 4) / 2)
+    views = [
+      { seat: 0, x: 0, y: 0, w: half, h },
+      { seat: 1, x: w - half, y: 0, w: half, h },
+    ]
+    const divider = $('divider')
+    divider.hidden = false
+    divider.style.left = `${half}px`
+  } else {
+    const seat = mode === 'online' && session ? session.seat : 0
+    views = [{ seat, x: 0, y: 0, w, h }]
+    $('divider').hidden = true
+  }
+  for (let i = 0; i < huds.length; i += 1) {
+    const view = views[i]
+    if (view) huds[i]!.place(view.x, view.y, view.w, view.h)
+  }
+}
+display.subscribe(() => layoutViews())
+
+function mountHuds(count: number): void {
+  for (const hud of huds) hud.destroy()
+  huds = []
+  for (let i = 0; i < count; i += 1) huds.push(createViewHud($('huds'), i))
+  layoutViews()
+}
+
+// -- starting and stopping matches --------------------------------------------------------
+
+function dropHands(): void {
+  for (const h of hands) h.destroy()
+  hands = []
+  bots = []
+}
+
+function beginLocal(next: Mode, setup: MatchSetup): void {
+  leaveOnline()
+  dropHands()
+  mode = next
+  lastSetup = setup
+  state = buildMatch((Math.random() * 2 ** 31) | 0, setup)
+  renderer.reset(state)
+  const bindings = loadBindings()
+  if (next === 'local') {
+    hands = [createHands('left', bindings, 0), createHands('right', bindings, 1)]
+  } else if (next === 'cpu') {
+    hands = [createHands('solo', bindings, 0)]
+    bots = [createBot(1)]
+  } else {
+    bots = [createBot(0), createBot(1)]
+  }
+  paused = false
+  overAt = -1
+  mountHuds(next === 'attract' ? 0 : next === 'local' ? 2 : 1)
+  // The opening count, heard when there is someone to hear it.
+  const opening = drainEvents(state)
+  if (next !== 'attract') renderer.handleEvents(opening, state, views)
+}
+
+function startAttract(): void {
+  beginLocal('attract', chosenSetup())
+}
+
+function startMatch(kind: 'local' | 'cpu'): void {
+  void renderer.sounds.resume()
+  beginLocal(kind, chosenSetup())
+  show(null)
+}
+
+function quitToMenu(): void {
+  if (testArena) {
+    location.href = './editor/'
+    return
+  }
+  leaveOnline()
+  show('menu')
+  fillArenas()
+  startAttract()
+}
+
+function inputsFor(current: State): Input[] {
+  if (mode === 'local') return [hands[0]!.read(), hands[1]!.read()]
+  if (mode === 'cpu') return [hands[0]!.read(), bots[0]!.input(current)]
+  return [bots[0]!.input(current), bots[1]!.input(current)]
+}
+
+// -- online ------------------------------------------------------------------------------
+
+const lobbyStatus = $('lobby-status')
+let localHands: Hands | null = null
+
+function ensureSession(): OnlineSession {
+  if (session) return session
+  localHands = createHands('solo', loadBindings(), 0)
+  session = createSession({
+    renderer,
+    localInput: () => localHands?.read() ?? 0,
+    views: () => views,
+    on: {
+      status: (text, kind) => {
+        lobbyStatus.textContent = text
+        lobbyStatus.dataset.kind = kind
+      },
+      lobbies: (list, others) => showLobbies(list, others),
+      match: (seat) => {
+        dropHands()
+        mode = 'online'
+        state = session!.sim
+        overAt = -1
+        paused = false
+        mountHuds(1)
+        layoutViews()
+        show(null)
+        toast(seat === 0 ? 'You are the red car' : 'You are the blue car')
+      },
+      ended: (reason) => {
+        if (mode !== 'online') return
+        const text = reason === 'peer-gone' ? 'The other player has gone.' : reason === 'no-connection' ? 'Lost the connection to the server.' : ''
+        quitToMenu()
+        if (text) toast(text, 4000)
+      },
+      desync: (tick) => toast(`The two games disagree at tick ${tick}. Please report this.`, 6000),
+      paused: (isPaused) => {
+        paused = isPaused
+        $('pause-note').textContent = 'Either player can carry on.'
+        show(isPaused ? 'pause' : null)
+      },
+      interrupted: (interrupted) => {
+        if (interrupted) toast('Connection dropped: holding your seat…', 30000)
+        else toast('Back.')
+      },
+    },
+  })
+  return session
+}
+
+function leaveOnline(): void {
+  if (!session) return
+  session.dispose()
+  session = null
+  localHands?.destroy()
+  localHands = null
+  if (mode === 'online') {
+    mode = 'attract'
+    state = null
+  }
+}
+
+function openLobby(kind: 'host' | 'join'): void {
+  void renderer.sounds.resume()
+  show('lobby')
+  $('lobby-title').textContent = kind === 'host' ? 'Host an online game' : 'Join an online game'
+  $('host-pane').hidden = kind !== 'host'
+  $('join-pane').hidden = kind !== 'join'
+  $('host-code').hidden = true
+  lobbyStatus.textContent = ''
+  $<HTMLInputElement>('host-name').value = preferences.get('name')
+  const setup = chosenSetup()
+  $('host-arena').textContent = `Arena: ${setup.arena.name}. The other player plays by your rules (Settings, Rules).`
+  if (kind === 'join') ensureSession().list()
+}
+
+$('host-go').addEventListener('click', () => {
+  const name = $<HTMLInputElement>('host-name').value.trim() || 'Driver'
+  preferences.set('name', name)
+  const s = ensureSession()
+  s.host({ name, setup: chosenSetup(), private: $<HTMLInputElement>('host-private').checked })
+  const poll = window.setInterval(() => {
+    if (!session) return window.clearInterval(poll)
+    const code = session.coop.hostedCode
+    if (code) {
+      $('host-code').hidden = false
+      $('host-code').textContent = `Code: ${code}`
+      window.clearInterval(poll)
+    }
+    if (mode === 'online') window.clearInterval(poll)
+  }, 200)
+})
+$('join-refresh').addEventListener('click', () => ensureSession().list())
+$('join-code-go').addEventListener('click', () => {
+  const code = $<HTMLInputElement>('join-code').value.trim().toUpperCase()
+  if (code.length === 4) ensureSession().joinByCode(code)
+})
+
+function showLobbies(list: readonly CoopLobby[], others: number): void {
+  const ul = $('lobby-list')
+  ul.replaceChildren()
+  if (list.length === 0) {
+    const li = document.createElement('li')
+    li.className = 'muted'
+    li.textContent = others > 0 ? `No Carnage games open (${others} for other games or versions).` : 'No games open yet. Refresh in a moment, or host one.'
+    ul.append(li)
+  }
+  for (const lobby of list) {
+    const li = document.createElement('li')
+    const label = document.createElement('span')
+    label.textContent = `${lobby.name} · ${lobby.levelName}`
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'primary small'
+    button.textContent = 'Join'
+    button.addEventListener('click', () => ensureSession().join(lobby.id))
+    li.append(label, button)
+    ul.append(li)
+  }
+}
+
+// -- menus -------------------------------------------------------------------------------
+
+document.addEventListener('click', (event) => {
+  const target = (event.target as HTMLElement).closest<HTMLElement>('[data-go]')
+  if (!target) return
+  const go = target.dataset.go
+  if (go === 'local' || go === 'cpu') startMatch(go)
+  else if (go === 'host' || go === 'join') openLobby(go)
+  else if (go === 'settings') {
+    buildRulesTab($('tab-rules'), () => undefined)
+    buildControlsTab($('tab-controls'))
+    buildDisplayTab($('tab-display'))
+    show('settings')
+  } else if (go === 'help') {
+    buildHelp()
+    show('help')
+  } else if (go === 'menu') {
+    if (session && mode !== 'online') session.cancel()
+    show('menu')
+  }
+})
+
+for (const tab of document.querySelectorAll<HTMLButtonElement>('[data-tab]')) {
+  tab.addEventListener('click', () => {
+    for (const other of document.querySelectorAll<HTMLButtonElement>('[data-tab]')) {
+      other.setAttribute('aria-selected', String(other === tab))
+      $(`tab-${other.dataset.tab}`).hidden = other !== tab
+    }
+  })
+}
+
+function buildHelp(): void {
+  const legend = $('help-pickups')
+  legend.replaceChildren()
+  const blurbs: Record<string, string> = {
+    gas: 'Fills the tank part way.',
+    repair: 'Mends armour.',
+    spread: 'Your gun fires five ways, for a while.',
+    reverse: 'Your gun fires forwards and backwards, for a while.',
+    oil: 'Drop a slick behind you. Anyone who drives into it spins.',
+    bomb: 'Drop it behind you; it goes off when the other car comes near, or after four seconds.',
+    missile: 'Fire it ahead; it steers itself at the other car.',
+    nitro: 'A burst of speed.',
+  }
+  for (const kind of PICKUP_KINDS) {
+    const row = document.createElement('div')
+    row.className = 'legend-row'
+    const icon = document.createElement('canvas')
+    icon.width = 44
+    icon.height = 44
+    const g = icon.getContext('2d')!
+    g.translate(22, 22)
+    g.fillStyle = '#16120f'
+    g.beginPath()
+    g.arc(0, 0, 20, 0, Math.PI * 2)
+    g.fill()
+    drawPickupIcon(g, kind)
+    const text = document.createElement('p')
+    text.innerHTML = `<strong>${PICKUP_LABELS[kind]}</strong> ${blurbs[kind] ?? ''}`
+    row.append(icon, text)
+    legend.append(row)
+  }
+  const bindings = loadBindings()
+  const keys = $('help-keys')
+  keys.replaceChildren()
+  const table = document.createElement('table')
+  table.className = 'keys'
+  const head = document.createElement('tr')
+  for (const label of ['', 'One player', 'Left car', 'Right car']) {
+    const th = document.createElement('th')
+    th.textContent = label
+    head.append(th)
+  }
+  table.append(head)
+  for (const action of ACTIONS) {
+    const row = document.createElement('tr')
+    const th = document.createElement('th')
+    th.textContent = ACTION_LABELS[action]
+    row.append(th)
+    for (const set of ['solo', 'left', 'right'] as KeySet[]) {
+      const td = document.createElement('td')
+      td.textContent = bindings[set][action].map(keyName).join(' or ') || '—'
+      row.append(td)
+    }
+    table.append(row)
+  }
+  keys.append(table)
+}
+
+$('resume').addEventListener('click', () => setPaused(false))
+$('quit').addEventListener('click', quitToMenu)
+$('results-menu').addEventListener('click', quitToMenu)
+$('again').addEventListener('click', () => {
+  if (mode === 'online' && session) {
+    session.rematch()
+    $('results-note').textContent = 'Waiting for the other player…'
+    return
+  }
+  if (lastSetup && (mode === 'local' || mode === 'cpu')) {
+    beginLocal(mode, normalizeSetup({ arena: lastSetup.arena, rules: loadRules() }))
+    show(null)
+  }
+})
+
+function setPaused(next: boolean): void {
+  if (mode === 'attract') return
+  if (mode === 'online' && session) {
+    session.setPaused(next)
+    return
+  }
+  paused = next
+  $('pause-note').textContent = mode === 'local' ? 'Either player can carry on.' : ''
+  show(next ? 'pause' : null)
+}
+
+window.addEventListener('keydown', (event) => {
+  if ((event.target as HTMLElement)?.closest?.('input, select, textarea')) return
+  if (event.code === 'Escape') {
+    if (mode !== 'attract' && $('results').hidden) setPaused(!paused)
+    else if (!$('settings').hidden || !$('help').hidden || !$('lobby').hidden) {
+      if (session && mode !== 'online') session.cancel()
+      show('menu')
+    }
+  } else if (event.code === 'KeyM') {
+    muted = !muted
+    toast(muted ? 'Sound off' : 'Sound on', 1200)
+  } else if (event.code === 'F2') {
+    event.preventDefault()
+    preferences.set('fps', !preferences.get('fps'))
+  } else if (event.code === 'F3') {
+    event.preventDefault()
+    $('net').hidden = !$('net').hidden
+  } else if (event.code === 'F11') {
+    event.preventDefault()
+    void presentation.toggle()
+  }
+})
+
+// -- the loop ------------------------------------------------------------------------------
+
+let frames = 0
+let fpsSince = performance.now()
+const frameCap = createFrameCap(window, () => preferences.get('frameCap'))
+
+createLoop({
+  fixedStep: 1 / TPS,
+  update() {
+    if (mode === 'online' || !state || paused) return
+    if (state.over) return
+    step(state, inputsFor(state))
+    renderer.capture(state)
+    const events = drainEvents(state)
+    if (mode !== 'attract') renderer.handleEvents(events, state, views)
+    else if (state.over) startAttract()
+  },
+  render(dt, alpha) {
+    let current = state
+    let blend = alpha
+    if (mode === 'online' && session) {
+      session.frame(performance.now())
+      current = session.sim
+      state = current
+      blend = session.alpha
+    }
+    display.clear('#120e0b')
+    if (!current) return
+    // A finished attract match starts over; a real one shows its result a moment later.
+    if (mode === 'attract' && current.over) {
+      startAttract()
+      return
+    }
+    ctx.setTransform(display.viewport.dpr, 0, 0, display.viewport.dpr, 0, 0)
+    renderer.draw(ctx, current, blend, views, paused ? 0 : dt, {
+      zoom: preferences.get('zoom') * (mode === 'attract' ? 0.8 : 1),
+      shake: preferences.get('shake'),
+      minimap: preferences.get('minimap') && mode !== 'attract',
+      volume: muted || mode === 'attract' ? 0 : preferences.get('volume'),
+    })
+    for (let i = 0; i < huds.length; i += 1) huds[i]!.update(current, views[i]?.seat ?? i, '')
+
+    if (current.over && mode !== 'attract') {
+      if (overAt < 0) overAt = performance.now()
+      if (performance.now() - overAt > 1800 && $('results').hidden) showResults(current)
+    }
+
+    frames += 1
+    const now = performance.now()
+    if (now - fpsSince > 500) {
+      const fps = $('fps')
+      fps.hidden = !preferences.get('fps')
+      fps.textContent = `${Math.round((frames * 1000) / (now - fpsSince))} fps`
+      frames = 0
+      fpsSince = now
+      const net = $('net')
+      if (!net.hidden) {
+        const s = session?.coop.stats
+        net.textContent = s ? `rtt ${Math.round(s.rtt)} ms · delay ${s.inputDelay} · rollbacks ${s.rollbacks} · checked ${s.checked}` : 'not online'
+      }
+    }
+  },
+  // At most the rate chosen under Settings, Display: cars are blended
+  // between ticks by alpha, so any rate looks smooth.
+  requestFrame: frameCap.request,
+  cancelFrame: frameCap.cancel,
+}).start()
+
+function showResults(current: State): void {
+  const [a, b] = current.cars
+  if (!a || !b) return
+  const names = mode === 'cpu' ? ['You', 'The computer'] : mode === 'online' ? (session?.seat === 0 ? ['You', 'They'] : ['They', 'You']) : ['Red', 'Blue']
+  const winner = current.winner
+  $('results-title').textContent = winner < 0 ? 'A draw' : `${names[winner]} ${names[winner] === 'You' || names[winner] === 'They' ? 'win' : 'wins'}!`
+  $('results-title').className = winner === 0 ? 'red' : winner === 1 ? 'blue' : ''
+  $('results-score').textContent = `${a.kills} – ${b.kills}`
+  $('results-note').textContent = mode === 'online' ? 'Again asks the other player for a rematch.' : ''
+  show('results')
+}
+
+// -- start ----------------------------------------------------------------------------------
+
+fillArenas()
+void loadWorkshop().then((workshop) => renderer.useWorkshop(workshop))
+if (testArena) {
+  // Sent here by the arena editor's Test drive: straight into a match on it.
+  $('quit').textContent = 'Back to the editor'
+  $('results-menu').textContent = 'Back to the editor'
+  void renderer.sounds.resume()
+  beginLocal('cpu', normalizeSetup({ arena: testArena, rules: loadRules() }))
+  show(null)
+  toast(`Test drive: ${testArena.name}. Esc, then Back to the editor, when you are done.`, 5000)
+} else {
+  startAttract()
+  show('menu')
+}

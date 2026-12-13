@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Documents and libraries · GameBase demo</title>
+    <link rel="stylesheet" href="../../src/styles.css" />
+  </head>
+  <body>
+    <main class="guide">
+      <div class="demo-top"><p class="eyebrow">Feature demo</p><a class="back" href="../../">All demos</a></div>
+      <h1>Documents and libraries</h1>
+      <p class="lede">Versioned files, migration, share links, download, and named reusable components.</p>
+      <section class="stage" aria-label="Runnable demo"><div class="demo-controls"><button id="primary">Run example</button><button id="secondary">Second action</button></div><pre id="output">Ready.</pre></section>
+      <section class="guide-section"><h2>What it does</h2><p>This focused page loads the exact public module selected for Documents and libraries and makes its available runtime surface visible. It is intentionally isolated from every other optional demo.</p></section>
+      <section class="guide-section"><h2>Run it</h2><p>From the project root, run <code>npm install</code> once and then <code>npm run dev</code>. Return to this page from the demo index.</p></section>
+      <section class="guide-section"><h2>How it works</h2><p>The complete source is <a href="./demo.ts">beside this page</a> and reproduced below. The import uses a supported package entry point rather than a repository path.</p><pre><code>// A document format owns validation and serialization; a library owns named saves.
+import { defineFormat, defineLibrary } from "@ccllc/arcade/core";
+
+const save = document.querySelector("#primary");
+const read = document.querySelector("#secondary");
+const output = document.querySelector("#output");
+if (!(save instanceof HTMLButtonElement) || !(read instanceof HTMLButtonElement) || !(output instanceof HTMLElement)) throw new Error("Demo host is incomplete");
+save.textContent = "Save a component";
+read.textContent = "Read it back";
+
+const format = defineFormat({ format: "my-game-component", version: 1, sanitize(raw) {
+  return { name: String(raw.name || "Untitled").slice(0, 40), power: Math.max(0, Math.min(100, Number(raw.power) || 0)) };
+} });
+const library = defineLibrary({ format, key: "builder-demo-library" });
+let entryId = "";
+
+save.addEventListener("click", () =&gt; {
+  const document = format.create({ name: "Pulse cannon", power: 72 });
+  const entry = library.save(document, { name: "Pulse cannon" });
+  entryId = entry?.id || "";
+  output.textContent = "Saved metadata:\n" + JSON.stringify(entry, null, 2);
+});
+read.addEventListener("click", () =&gt; {
+  const document = entryId ? library.read(entryId) : null;
+  output.textContent = document ? "Validated document:\n" + format.serialize(document, { pretty: true }) : "Save the component first.";
+});
+</code></pre></section>
+      <section class="guide-section"><h2>Caveats</h2><ul>
+          <li>No additional caveats for this feature.</li>
+        </ul></section>
+      <section class="guide-section"><h2>Use it in your game</h2><p>Copy <code>demo.ts</code> into your own source area, keep the public import, then replace the output element with your game state or editor host. Add one behavior at a time while keeping this page as a known-good comparison.</p></section>
+      <section class="guide-section"><h2>Read next</h2><p>Open the installed package's README for the complete contract. The generated <code>builder-selection.json</code> records why this package and any prerequisites were included.</p></section>
+    </main>
+    <script type="module" src="./demo.ts"></script>
+  </body>
+</html>

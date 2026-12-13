@@ -1,0 +1,411 @@
+{
+  "schemaVersion": 1,
+  "generatedBy": "GameBase Project Builder",
+  "shell": {
+    "id": "vite-ts",
+    "label": "TypeScript + Vite",
+    "status": "first",
+    "automatic": true,
+    "reason": "Determinism kit and Two-player co-op and relay plus 5 more require TypeScript, a bundler, or a host process, so Vite was added automatically."
+  },
+  "packagesFrom": "clone",
+  "linkedTo": "../GameBase/GameBase",
+  "links": {
+    "@ccllc/arcade": "file:../GameBase/GameBase/packages/arcade",
+    "@ccllc/coop": "file:../GameBase/GameBase/packages/coop",
+    "@ccllc/coop-testkit": "file:../GameBase/GameBase/packages/coop-testkit",
+    "@ccllc/studio": "file:../GameBase/GameBase/packages/studio"
+  },
+  "requestedFeatures": [
+    {
+      "id": "arcade.input",
+      "label": "Keyboard, gamepad, touch, and twin-stick input"
+    },
+    {
+      "id": "arcade.settings",
+      "label": "Settings and resilient storage"
+    },
+    {
+      "id": "arcade.documents",
+      "label": "Documents and libraries"
+    },
+    {
+      "id": "arcade.sfx",
+      "label": "Runtime sound effects"
+    },
+    {
+      "id": "arcade.burst",
+      "label": "Explosion designer"
+    },
+    {
+      "id": "arcade.hud",
+      "label": "HUD designer"
+    },
+    {
+      "id": "genre.circuit",
+      "label": "RC circuit racer"
+    },
+    {
+      "id": "coop.rollback",
+      "label": "Rollback"
+    },
+    {
+      "id": "studio.sprites",
+      "label": "Pixel, image and vector sprite editors"
+    },
+    {
+      "id": "studio.sfx",
+      "label": "Sound-effect designer"
+    },
+    {
+      "id": "studio.fields",
+      "label": "Schema-driven property fields"
+    },
+    {
+      "id": "studio.shell",
+      "label": "Construction-set shell"
+    }
+  ],
+  "automaticFeatures": [
+    {
+      "id": "arcade.foundation",
+      "label": "Game loop and display",
+      "requiredBy": [
+        "arcade.input",
+        "arcade.settings",
+        "arcade.documents",
+        "arcade.sfx",
+        "arcade.burst",
+        "arcade.hud",
+        "studio.fields"
+      ]
+    },
+    {
+      "id": "coop.determinism",
+      "label": "Determinism kit",
+      "requiredBy": [
+        "coop.session"
+      ]
+    },
+    {
+      "id": "coop.session",
+      "label": "Two-player co-op and relay",
+      "requiredBy": [
+        "coop.rollback"
+      ]
+    }
+  ],
+  "packages": [
+    {
+      "id": "npm:@ccllc/arcade",
+      "name": "@ccllc/arcade",
+      "version": "2.0.53",
+      "ecosystem": "npm",
+      "role": "runtime",
+      "minVersion": "2.0.43",
+      "selectedBy": [
+        "arcade.foundation",
+        "arcade.input",
+        "arcade.settings",
+        "arcade.documents",
+        "arcade.sfx",
+        "arcade.burst",
+        "arcade.hud",
+        "genre.circuit",
+        "studio.sprites",
+        "studio.sfx",
+        "studio.fields",
+        "studio.shell"
+      ]
+    },
+    {
+      "id": "npm:@ccllc/coop",
+      "name": "@ccllc/coop",
+      "version": "2.0.53",
+      "ecosystem": "npm",
+      "role": "runtime",
+      "selectedBy": [
+        "coop.determinism",
+        "coop.session",
+        "coop.rollback"
+      ]
+    },
+    {
+      "id": "npm:@ccllc/coop-testkit",
+      "name": "@ccllc/coop-testkit",
+      "version": "2.0.53",
+      "ecosystem": "npm",
+      "role": "development",
+      "selectedBy": [
+        "coop.session"
+      ]
+    },
+    {
+      "id": "npm:@ccllc/studio",
+      "name": "@ccllc/studio",
+      "version": "2.0.53",
+      "ecosystem": "npm",
+      "role": "runtime",
+      "minVersion": "2.0.43",
+      "selectedBy": [
+        "studio.sprites",
+        "studio.sfx",
+        "studio.fields",
+        "studio.shell"
+      ]
+    },
+    {
+      "id": "nuget:CCLLC.Coop.Relay",
+      "name": "CCLLC.Coop.Relay",
+      "version": "2.0.53",
+      "ecosystem": "nuget",
+      "role": "server",
+      "selectedBy": [
+        "coop.session"
+      ]
+    }
+  ],
+  "requirements": [
+    {
+      "id": "runtime:browser",
+      "kind": "runtime",
+      "label": "Browser runtime",
+      "description": "The generated project runs in a browser.",
+      "status": "provided-by-shell"
+    },
+    {
+      "id": "shell:bundler",
+      "kind": "shell",
+      "label": "JavaScript bundler",
+      "description": "Bare package imports are resolved by a build tool such as Vite.",
+      "status": "provided-by-shell"
+    },
+    {
+      "id": "ui:react>=19",
+      "kind": "dependency",
+      "label": "React 19 or newer",
+      "description": "The generated host owns one React 19+ installation.",
+      "npm": [
+        {
+          "name": "react",
+          "range": ">=19"
+        },
+        {
+          "name": "react-dom",
+          "range": ">=19"
+        }
+      ],
+      "status": "add-to-project"
+    },
+    {
+      "id": "tool:node>=22.13",
+      "kind": "tool",
+      "label": "Node.js 22.13 or newer",
+      "description": "Matches the engine floor declared by every npm package in this repository.",
+      "status": "provided-by-shell"
+    },
+    {
+      "id": "tool:dotnet>=10",
+      "kind": "tool",
+      "label": ".NET 10 SDK",
+      "description": "Required to build and run the current CCLLC.Coop.Relay host.",
+      "status": "required-on-machine"
+    }
+  ],
+  "caveats": [
+    {
+      "id": "packages.clone",
+      "level": "required",
+      "kind": "setup",
+      "text": "GameBase is linked from the local clone by path: not copied, and not installed from a feed. The project works only while that folder stays where it is, and pulling there updates it."
+    },
+    {
+      "id": "packages.clone-build",
+      "level": "required",
+      "kind": "setup",
+      "text": "@ccllc/coop, @ccllc/coop-testkit and @ccllc/studio are compiled, and a link sees only what the clone has built. Run npm install and npm run build:npm in the clone once, and again after every pull."
+    },
+    {
+      "id": "studio.react-bundler",
+      "level": "required",
+      "kind": "tooling",
+      "text": "Studio requires React 19 or newer and a bundler; it is not supported by the plain-ESM shell."
+    },
+    {
+      "id": "studio.styles",
+      "level": "required",
+      "kind": "integration",
+      "text": "Import @ccllc/studio/styles.css exactly once in the host."
+    },
+    {
+      "id": "coop.deterministic",
+      "level": "required",
+      "kind": "architecture",
+      "text": "Co-op requires a deterministic fixed-timestep simulation over quantized inputs before networking is added."
+    },
+    {
+      "id": "coop.version-family",
+      "level": "required",
+      "kind": "versioning",
+      "text": "The co-op client and relay must use the same GameBase version family or they intentionally refuse to pair."
+    },
+    {
+      "id": "coop.dotnet10",
+      "level": "required",
+      "kind": "tooling",
+      "text": "The current relay host targets .NET 10."
+    },
+    {
+      "id": "testkit.development-only",
+      "level": "required",
+      "kind": "dependency",
+      "text": "@ccllc/coop-testkit is a devDependency and must never enter the production bundle."
+    },
+    {
+      "id": "genres.headless",
+      "level": "important",
+      "kind": "architecture",
+      "text": "Genre modules simulate but draw nothing. Rendering stays outside the deterministic step and belongs to the game."
+    },
+    {
+      "id": "audio.user-gesture",
+      "level": "important",
+      "kind": "browser",
+      "text": "Browsers may not start audio until a user gesture; the demo must make that boundary visible."
+    },
+    {
+      "id": "sfx.worker",
+      "level": "important",
+      "kind": "deployment",
+      "text": "The SFX render worker must be emitted beside the consumer bundle and verified instead of silently relying on the main-thread fallback."
+    },
+    {
+      "id": "burst.contract",
+      "level": "important",
+      "kind": "versioning",
+      "text": "The explosion designer needs the @ccllc/arcade version that carries the burst module, so this selection raises the generated dependency floor and accepts that version dev-channel prereleases until its stable release exists."
+    },
+    {
+      "id": "burst.presentation",
+      "level": "important",
+      "kind": "architecture",
+      "text": "Bursts are presentation: fire them from drained events outside the deterministic step, never from inside it. They may differ between two players and that is intended."
+    },
+    {
+      "id": "hud.contract",
+      "level": "important",
+      "kind": "versioning",
+      "text": "The HUD designer needs the @ccllc/arcade version that carries the hud module, so this selection raises the generated dependency floor and accepts that version dev-channel prereleases until its stable release exists."
+    },
+    {
+      "id": "hud.presentation",
+      "level": "important",
+      "kind": "architecture",
+      "text": "A HUD is presentation: mount it over the canvas and feed it from the render pass after each step, never from inside the deterministic step. It reads state and writes nothing back, and its author CSS is scoped to a shadow root."
+    },
+    {
+      "id": "racing.contract",
+      "level": "important",
+      "kind": "versioning",
+      "text": "The RC circuit and tabletop racing genres need the @ccllc/arcade version that carries the racing module, so this selection raises the generated dependency floor and accepts that version's dev-channel prereleases until its stable release exists."
+    },
+    {
+      "id": "racing.route",
+      "level": "note",
+      "kind": "capability",
+      "text": "A track is a route: one closed centreline with a width at each node, and everything else laid over it. Crossings are junctions on one level; there are no bridges. The computer's cars are part of the deterministic simulation, so they cost nothing to keep in sync."
+    },
+    {
+      "id": "studio.shell-keys",
+      "level": "important",
+      "kind": "integration",
+      "text": "The shell's keys listen on the window. A set alone on its page needs nothing more; a page with anything else on it passes useShellKeymap an `enabled` flag. Keep a test that keymapConflicts over the whole table is empty, so a key of the set's own never shadows a shared one."
+    },
+    {
+      "id": "sprites.image-bytes",
+      "level": "note",
+      "kind": "capability",
+      "text": "A full-resolution image asset carries its pixels as a base64 data URL inside the document. That saves and opens as a FILE at any size, but a document over the share cap cannot become a share link — the cap governs links only. Pixel-grid and vector sprites are unaffected."
+    },
+    {
+      "id": "studio.persistence",
+      "level": "important",
+      "kind": "ownership",
+      "text": "Studio edits a copy and returns it through callbacks. The generated host remains responsible for persistence."
+    },
+    {
+      "id": "virtual-path.relative",
+      "level": "important",
+      "kind": "deployment",
+      "text": "Generated asset and WebSocket URLs stay relative so the project works below a virtual directory."
+    },
+    {
+      "id": "coop.two-player",
+      "level": "informational",
+      "kind": "scope",
+      "text": "The current session and relay product deliberately support two players per match."
+    }
+  ],
+  "demos": [
+    {
+      "featureId": "arcade.input",
+      "id": "input-controls",
+      "label": "Keyboard, gamepad, touch, and twin-stick input"
+    },
+    {
+      "featureId": "arcade.settings",
+      "id": "settings",
+      "label": "Settings and resilient storage"
+    },
+    {
+      "featureId": "arcade.documents",
+      "id": "documents",
+      "label": "Documents and libraries"
+    },
+    {
+      "featureId": "arcade.sfx",
+      "id": "sound-effects",
+      "label": "Runtime sound effects"
+    },
+    {
+      "featureId": "arcade.burst",
+      "id": "explosion-designer",
+      "label": "Explosion designer"
+    },
+    {
+      "featureId": "arcade.hud",
+      "id": "hud-designer",
+      "label": "HUD designer"
+    },
+    {
+      "featureId": "genre.circuit",
+      "id": "rc-circuit",
+      "label": "RC circuit racer"
+    },
+    {
+      "featureId": "coop.rollback",
+      "id": "rollback",
+      "label": "Rollback"
+    },
+    {
+      "featureId": "studio.sprites",
+      "id": "sprite-editors",
+      "label": "Pixel, image and vector sprite editors"
+    },
+    {
+      "featureId": "studio.sfx",
+      "id": "sfx-designer",
+      "label": "Sound-effect designer"
+    },
+    {
+      "featureId": "studio.fields",
+      "id": "property-fields",
+      "label": "Schema-driven property fields"
+    },
+    {
+      "featureId": "studio.shell",
+      "id": "construction-set-shell",
+      "label": "Construction-set shell"
+    }
+  ]
+}

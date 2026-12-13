@@ -1,0 +1,244 @@
+// WHAT IS KEPT BETWEEN VISITS, for all three pages: the game, the arena
+// editor and the workshop. Every key here is Carnage's own and is never
+// derived, so a later rename cannot orphan a save.
+//
+//   arenas       GameBase's document format and shelf (`defineFormat`,
+//                `defineLibrary`): saves, a draft, files and share links
+//   workshop     car art, sounds and explosions: pictures can be large, so
+//                they live in IndexedDB (`createIndexedDbStorage`)
+//   preferences  `defineSettings`: what this player likes, never sent
+//   rules, keys  plain JSON beside them, read through the normalizers
+
+import { defineFormat, defineLibrary, defineSettings, createIndexedDbStorage, resolveStorage } from '@ccllc/arcade/core'
+import type { SpriteAsset } from '@ccllc/arcade/sprite'
+import type { SfxDefinition } from '@ccllc/arcade/sfx'
+import type { BurstDefinition } from '@ccllc/arcade/burst'
+import { BUILTIN_ARENAS, normalizeArena, normalizeRules, type ArenaDoc, type Rules } from './sim/index.js'
+
+// -- arenas --------------------------------------------------------------------
+
+export type ArenaFile = ArenaDoc & { format: string; version: number; savedAt: string }
+
+export const arenaFormat = defineFormat<ArenaFile>({
+  format: 'carnage.arena',
+  version: 1,
+  extension: 'carnage-arena',
+  // A big arena is a few hundred kilobytes at worst; share links have their own cap.
+  maxBytes: 2_000_000,
+  sanitize: (raw) => normalizeArena(raw),
+})
+
+export const arenaLibrary = defineLibrary<ArenaFile>({
+  format: arenaFormat,
+  key: 'carnage.arenas.v1',
+  draftKey: 'carnage.arena-draft.v1',
+  limit: 60,
+})
+
+export interface ArenaChoice {
+  /** `builtin:<id>` or `saved:<id>`. */
+  key: string
+  name: string
+  summary: string
+  load(): ArenaDoc
+}
+
+/** Every arena a match can be played on: the built-in ones, then the shelf. */
+export function arenaChoices(): ArenaChoice[] {
+  const out: ArenaChoice[] = BUILTIN_ARENAS.map((arena) => ({
+    key: `builtin:${arena.id}`,
+    name: arena.name,
+    summary: arena.summary,
+    load: arena.make,
+  }))
+  for (const entry of arenaLibrary.list()) {
+    out.push({
+      key: `saved:${entry.id}`,
+      name: entry.name,
+      summary: 'Made in the arena editor',
+      load: () => normalizeArena(arenaLibrary.read(entry.id) ?? {}),
+    })
+  }
+  return out
+}
+
+/**
+ * The arena the editor's Test drive button hands to the game page. One slot,
+ * overwritten each time: it is a hand-off between two pages, not a save.
+ */
+const TEST_KEY = 'carnage.arena-test.v1'
+export const saveTestArena = (doc: ArenaDoc): void => writeJson(TEST_KEY, doc)
+export function readTestArena(): ArenaDoc | null {
+  const raw = readJson(TEST_KEY)
+  return raw && typeof raw === 'object' ? normalizeArena(raw) : null
+}
+
+// -- preferences ---------------------------------------------------------------
+
+export interface Preferences extends Record<string, unknown> {
+  volume: number
+  shake: boolean
+  fps: boolean
+  frameCap: number
+  zoom: number
+  minimap: boolean
+  name: string
+  arena: string
+}
+
+export const preferences = defineSettings<Preferences>({
+  namespace: 'carnage.preferences',
+  version: 1,
+  fields: {
+    volume: { type: 'number', default: 0.7, min: 0, max: 1, step: 0.05 },
+    shake: { type: 'boolean', default: true },
+    fps: { type: 'boolean', default: false },
+    // Frames a second at most; a screen shows no more than its own refresh rate.
+    frameCap: { type: 'number', default: 120, min: 30, max: 240, step: 1 },
+    zoom: { type: 'number', default: 1, min: 0.5, max: 1.6, step: 0.05 },
+    minimap: { type: 'boolean', default: true },
+    name: { type: 'string', default: 'Driver', maxLength: 24 },
+    arena: { type: 'string', default: 'builtin:quarry', maxLength: 80 },
+  },
+})
+
+const plain = resolveStorage().store
+
+function readJson(key: string): unknown {
+  try {
+    const text = plain.getItem(key)
+    return text ? JSON.parse(text) : null
+  } catch {
+    return null
+  }
+}
+function writeJson(key: string, value: unknown): void {
+  try {
+    plain.setItem(key, JSON.stringify(value))
+  } catch {
+    // Storage that refuses is reported by GameBase's own stores; a lost
+    // rules choice is not worth a second warning.
+  }
+}
+
+export const loadRules = (): Rules => normalizeRules(readJson('carnage.rules.v1'))
+export const saveRules = (rules: Rules): void => writeJson('carnage.rules.v1', normalizeRules(rules))
+
+// -- key bindings ----------------------------------------------------------------
+
+export const ACTIONS = ['gas', 'brake', 'left', 'right', 'fire', 'special', 'handbrake'] as const
+export type Action = (typeof ACTIONS)[number]
+export const ACTION_LABELS: Record<Action, string> = {
+  gas: 'Accelerate',
+  brake: 'Brake / reverse',
+  left: 'Steer left',
+  right: 'Steer right',
+  fire: 'Fire gun',
+  special: 'Use special',
+  handbrake: 'Handbrake',
+}
+
+/** Which keys play which seat. `solo` is one player at the keyboard, online or against the computer. */
+export type KeySet = 'solo' | 'left' | 'right'
+export type Bindings = Record<KeySet, Record<Action, string[]>>
+
+export const DEFAULT_BINDINGS: Bindings = {
+  solo: {
+    gas: ['ArrowUp', 'KeyW'],
+    brake: ['ArrowDown', 'KeyS'],
+    left: ['ArrowLeft', 'KeyA'],
+    right: ['ArrowRight', 'KeyD'],
+    fire: ['Space', 'KeyJ'],
+    special: ['ShiftLeft', 'KeyK'],
+    handbrake: ['ControlLeft', 'KeyL'],
+  },
+  left: {
+    gas: ['KeyW'],
+    brake: ['KeyS'],
+    left: ['KeyA'],
+    right: ['KeyD'],
+    fire: ['KeyF'],
+    special: ['KeyG'],
+    handbrake: ['ShiftLeft'],
+  },
+  right: {
+    gas: ['ArrowUp'],
+    brake: ['ArrowDown'],
+    left: ['ArrowLeft'],
+    right: ['ArrowRight'],
+    fire: ['Slash', 'Numpad0'],
+    special: ['Period', 'NumpadDecimal'],
+    handbrake: ['ShiftRight'],
+  },
+}
+
+export function loadBindings(): Bindings {
+  const raw = readJson('carnage.keys.v1') as Partial<Record<KeySet, Partial<Record<Action, unknown>>>> | null
+  const out = structuredClone(DEFAULT_BINDINGS)
+  if (!raw || typeof raw !== 'object') return out
+  for (const set of Object.keys(out) as KeySet[]) {
+    for (const action of ACTIONS) {
+      const keys = raw[set]?.[action]
+      if (Array.isArray(keys)) out[set][action] = keys.filter((key): key is string => typeof key === 'string').slice(0, 3)
+    }
+  }
+  return out
+}
+export const saveBindings = (bindings: Bindings): void => writeJson('carnage.keys.v1', bindings)
+
+// -- the workshop: car art, sounds, explosions ------------------------------------
+
+export const SOUND_SLOTS = ['gun', 'spread', 'missile', 'bomb', 'oil', 'nitro', 'boom', 'wreck', 'hit', 'pickup', 'gas', 'empty', 'crash', 'count'] as const
+export type SoundSlot = (typeof SOUND_SLOTS)[number]
+export const BURST_SLOTS = ['small', 'big', 'car', 'spark'] as const
+export type BurstSlot = (typeof BURST_SLOTS)[number]
+
+export interface Workshop {
+  /** Art for car 1 and car 2; null draws the built-in buggy. */
+  cars: [SpriteAsset | null, SpriteAsset | null]
+  /** Pickup art by kind; missing kinds draw the built-in icons. */
+  pickups: Record<string, SpriteAsset>
+  sounds: Partial<Record<SoundSlot, SfxDefinition>>
+  bursts: Partial<Record<BurstSlot, BurstDefinition>>
+}
+
+const WORKSHOP_KEY = 'carnage.workshop.v1'
+const workshopStorage = createIndexedDbStorage({ database: 'carnage', store: 'workshop' })
+
+export function emptyWorkshop(): Workshop {
+  return { cars: [null, null], pickups: {}, sounds: {}, bursts: {} }
+}
+
+function readWorkshop(): Workshop {
+  try {
+    const text = workshopStorage.getItem(WORKSHOP_KEY)
+    const raw = text ? (JSON.parse(text) as Partial<Workshop>) : null
+    if (!raw || typeof raw !== 'object') return emptyWorkshop()
+    return {
+      cars: [raw.cars?.[0] ?? null, raw.cars?.[1] ?? null],
+      pickups: raw.pickups && typeof raw.pickups === 'object' ? raw.pickups : {},
+      sounds: raw.sounds && typeof raw.sounds === 'object' ? raw.sounds : {},
+      bursts: raw.bursts && typeof raw.bursts === 'object' ? raw.bursts : {},
+    }
+  } catch {
+    return emptyWorkshop()
+  }
+}
+
+/** The workshop as saved. IndexedDB needs a moment, so this waits for it. */
+export async function loadWorkshop(): Promise<Workshop> {
+  await workshopStorage.ready
+  return readWorkshop()
+}
+
+export async function saveWorkshop(workshop: Workshop): Promise<boolean> {
+  try {
+    workshopStorage.setItem(WORKSHOP_KEY, JSON.stringify(workshop))
+    await workshopStorage.flush?.()
+    return true
+  } catch {
+    return false
+  }
+}
+
+export const workshopPersistent = (): boolean => workshopStorage.persistent
