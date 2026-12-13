@@ -17,11 +17,9 @@ Items 1 to 4 are built: see "Built".
 ## Online
 
 Item 5 is built: see "Built".
+
 ## Making things
 
-7. **A terrain preview in the editor.** The editor draws each tile in a flat
-   colour; the game paints textured ground (`render/terrain.ts`). A toggle to
-   see the arena as the game draws it.
 8. **Arenas sent with a match.** A saved arena already travels online with the
    host's setup. A list of arenas shared by link could become a browsable
    gallery.
@@ -33,6 +31,12 @@ Items 9 to 13 are built: see "Built".
 ## Built
 
 Moved out of the list above when they were done.
+
+- **7, a terrain preview in the editor** (2026-12-13). "The game's look", a
+  check box and V: `render/terrain.ts`'s painter, split out as
+  `createGroundPainter`, paints the arena into one canvas at up to 16 pixels a
+  tile, a few chunks a frame, and again only round tiles a stroke or an undo
+  changes.
 
 - **5, car art over the network** (2026-12-13). The host's car 1 rides in the
   payload as `art`, so the joiner sees the red car as the host drew it

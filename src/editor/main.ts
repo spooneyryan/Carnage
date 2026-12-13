@@ -31,6 +31,7 @@ import {
 } from '../sim/index.js'
 import { arenaFormat, arenaLibrary, saveTestArena, type ArenaFile } from '../store.js'
 import { LIVERIES } from '../render/art.js'
+import { CHUNK_TILES, createGroundPainter, type GroundPainter } from '../render/terrain.js'
 import {
   MIRRORS,
   arenaProblems,
@@ -135,12 +136,19 @@ function currentDoc(): ArenaDoc {
 function adopt(doc: ArenaDoc, resetHistory: boolean): void {
   cols = doc.cols
   rows = doc.rows
+  const was = { cols, rows, cells }
   cells = decodeGround(doc)
   spawns = structuredClone(doc.spawns)
   spots = structuredClone(doc.spots)
   tiles.width = cols
   tiles.height = rows
   for (let i = 0; i < cells.length; i += 1) paintPixel(i % cols, Math.floor(i / cols), cells[i]!)
+  // The game's look: all of it again for a new size, only what changed for an undo.
+  if (was.cols !== cols || was.rows !== rows) resetLook()
+  else {
+    lookPaint = lookOn ? createGroundPainter({ cols, rows, cells }) : null
+    for (let i = 0; i < cells.length; i += 1) if (cells[i] !== was.cells[i]) markLook(i % cols, Math.floor(i / cols))
+  }
   if (resetHistory) {
     history.reset(fileOf(doc))
     fit()
@@ -175,8 +183,87 @@ function setCells(list: Array<[number, number]>, code: number): void {
       if (cells[i] === code) continue
       cells[i] = code
       paintPixel(c, r, code)
+      markLook(c, r)
     }
   }
+}
+
+// -- the game's look -----------------------------------------------------------------------
+//
+// A toggle to see the ground as the game paints it (render/terrain.ts) rather
+// than a flat colour a tile. Painted with the game's own painter into one
+// canvas at up to 16 pixels a tile, a chunk at a time as the tiles under it
+// change, a few chunks a frame.
+
+const LOOK_SIDE = 4096
+const look = document.createElement('canvas')
+const lookCtx = look.getContext('2d')!
+let lookOn = false
+let lookPx = 16
+let lookPaint: GroundPainter | null = null
+/** Chunks waiting to be painted, as row * chunk columns + column. */
+const lookDirty = new Set<number>()
+const lookCols = (): number => Math.ceil(cols / CHUNK_TILES)
+
+/** Everything again: turned on, or a new size. */
+function resetLook(): void {
+  lookDirty.clear()
+  if (!lookOn) {
+    lookPaint = null
+    look.width = 1
+    look.height = 1
+    return
+  }
+  lookPx = Math.max(2, Math.min(16, Math.floor(LOOK_SIDE / Math.max(cols, rows))))
+  look.width = cols * lookPx
+  look.height = rows * lookPx
+  lookPaint = createGroundPainter({ cols, rows, cells })
+  const n = lookCols() * Math.ceil(rows / CHUNK_TILES)
+  for (let i = 0; i < n; i += 1) lookDirty.add(i)
+}
+
+/** A tile changed: its chunk, and any neighbour its shadow or edge reaches. */
+function markLook(col: number, row: number): void {
+  if (!lookOn) return
+  const across = lookCols()
+  const down = Math.ceil(rows / CHUNK_TILES)
+  for (let r = row - 1; r <= row + 1; r += 1) {
+    for (let c = col - 1; c <= col + 1; c += 1) {
+      const cc = Math.floor(c / CHUNK_TILES)
+      const cr = Math.floor(r / CHUNK_TILES)
+      if (cc >= 0 && cr >= 0 && cc < across && cr < down) lookDirty.add(cr * across + cc)
+    }
+  }
+}
+
+/** Paint waiting chunks for up to `ms`; whether any are left. */
+function freshenLook(ms: number): boolean {
+  if (!lookPaint) return false
+  const start = performance.now()
+  const across = lookCols()
+  const side = CHUNK_TILES * TILE
+  const k = lookPx / TILE
+  for (const id of lookDirty) {
+    lookDirty.delete(id)
+    const x = (id % across) * side
+    const y = Math.floor(id / across) * side
+    lookCtx.save()
+    lookCtx.setTransform(k, 0, 0, k, 0, 0)
+    lookCtx.beginPath()
+    lookCtx.rect(x, y, side, side)
+    lookCtx.clip()
+    lookPaint(lookCtx, x, y, side)
+    lookCtx.restore()
+    if (performance.now() - start > ms) break
+  }
+  return lookDirty.size > 0
+}
+
+function setLook(on: boolean): void {
+  lookOn = on
+  $<HTMLInputElement>('game-look').checked = on
+  resetLook()
+  draw()
 }
 
 // -- the view ---------------------------------------------------------------------------
@@ -244,6 +331,13 @@ function paint(): void {
   ctx.imageSmoothingEnabled = false
   const s = view.scale
   ctx.drawImage(tiles, view.ox, view.oy, cols * s, rows * s)
+  if (lookOn) {
+    if (freshenLook(12)) draw()
+    // Over the flat tiles, which show through any chunk not painted yet.
+    ctx.imageSmoothingEnabled = s < lookPx
+    ctx.drawImage(look, view.ox, view.oy, cols * s, rows * s)
+    ctx.imageSmoothingEnabled = false
+  }
 
   // Shape preview while dragging.
   if (drag && (drag.tool === 'line' || drag.tool === 'rect' || drag.tool === 'ellipse')) {
@@ -625,6 +719,7 @@ for (const m of MIRRORS) {
   option.textContent = m.label
   $<HTMLSelectElement>('mirror').append(option)
 }
+$<HTMLInputElement>('game-look').addEventListener('change', (e) => setLook((e.target as HTMLInputElement).checked))
 $<HTMLSelectElement>('mirror').addEventListener('change', (e) => {
   mirror = (e.target as HTMLSelectElement).value as Mirror
 })
@@ -951,6 +1046,7 @@ window.addEventListener('keydown', (event) => {
   if (key === '[') return chooseSize(size - 1)
   if (key === ']') return chooseSize(size + 1)
   if (key === '0') return fit()
+  if (key === 'v') return setLook(!lookOn)
   const w = stage.clientWidth / 2
   const h = stage.clientHeight / 2
   if (key === '+' || key === '=') return zoomAt(1.25, w, h)

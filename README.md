@@ -173,7 +173,8 @@ stand-ins (tokens on the weapon and gas spots, bases at the starts, pads at
 the shrines and the middle).
 A mirror (left to right, top to bottom, four ways or turned half round) gives
 everything a twin, for a fair arena. Undo and redo; resize up to 300 by 300
-tiles.
+tiles. **The game's look** (or V) shows the ground as the game paints it,
+shadows, bevels and texture, instead of a flat colour a tile.
 
 The checks down the right say what would go wrong before you drive it: a car
 starting on rock, the two cars walled off from each other, a shrine nobody

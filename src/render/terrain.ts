@@ -60,7 +60,15 @@ export interface Terrain {
   readonly map: HTMLCanvasElement
 }
 
-export function createTerrain(world: ArenaWorld): Terrain {
+/** Paints one square of ground, in world coordinates, onto whatever transform `ctx` has. */
+export type GroundPainter = (ctx: CanvasRenderingContext2D, x: number, y: number, size: number) => void
+
+/**
+ * The ground painter on its own, for a picture of the arena that is not the
+ * game's camera: the editor's preview. It reads `world.cells` as it paints,
+ * so a caller that changes cells in place repaints what changed and no more.
+ */
+export function createGroundPainter(world: Pick<ArenaWorld, 'cols' | 'rows' | 'cells'>): GroundPainter {
 
   const codeAt = (col: number, row: number): number => {
     if (col < 0 || row < 0 || col >= world.cols || row >= world.rows) return CODE['#']!
@@ -203,6 +211,11 @@ export function createTerrain(world: ArenaWorld): Terrain {
     each(paintSolid)
   }
 
+  return paintChunk
+}
+
+export function createTerrain(world: ArenaWorld): Terrain {
+  const paintChunk = createGroundPainter(world)
   const map = document.createElement('canvas')
   map.width = world.cols
   map.height = world.rows
