@@ -55,7 +55,7 @@ const spot = (kind: Spot['kind'], col: number, row: number): Spot => ({ kind, ..
 /**
  * The Quarry. Open dirt with meadows, a car park, dunes and an ice pond, and
  * in the middle a hill of rock with one narrow, crooked way in: at the end
- * of it, the shrine.
+ * of it, the shrine, and in a bases match the pad worth fighting over.
  */
 export function quarryArena(): ArenaDoc {
   const cols = 160
@@ -124,6 +124,11 @@ export function quarryArena(): ArenaDoc {
       spot('gas', 14, 28), spot('gas', 50, 24), spot('gas', 110, 14), spot('gas', 146, 30),
       spot('gas', 128, 64), spot('gas', 96, 80), spot('gas', 60, 100), spot('gas', 30, 76),
       spot('gas', 12, 50), spot('gas', 150, 90), spot('gas', 80, 76), spot('gas', 80, 34),
+      // The other ways to win, in pairs turned half round the middle, so
+      // neither car's side of the quarry is the better one.
+      spot('base1', 14, 14), spot('base2', 145, 95),
+      spot('crate', 60, 30), spot('crate', 100, 80), spot('crate', 110, 42), spot('crate', 50, 68),
+      spot('pad', 81, 55), spot('pad', 44, 30), spot('pad', 115, 79), spot('pad', 124, 22), spot('pad', 35, 87),
     ],
   })
 }
@@ -175,6 +180,9 @@ export function frozenLakeArena(): ArenaDoc {
       spot('gas', 14, 30), spot('gas', 136, 30), spot('gas', 14, 74), spot('gas', 136, 74),
       spot('gas', 50, 8), spot('gas', 100, 8), spot('gas', 50, 96), spot('gas', 100, 96),
       spot('gas', 60, 52), spot('gas', 90, 52),
+      spot('base1', 18, 52), spot('base2', 131, 52),
+      spot('crate', 60, 30), spot('crate', 89, 73), spot('crate', 89, 30), spot('crate', 60, 73),
+      spot('pad', 75, 52), spot('pad', 40, 52), spot('pad', 109, 52), spot('pad', 55, 16), spot('pad', 94, 87),
     ],
   })
 }

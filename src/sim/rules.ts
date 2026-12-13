@@ -9,7 +9,7 @@
 // the pairing token: two builds that disagree about the rules refuse to pair
 // rather than desync.
 
-export const RULES_VERSION = 1
+export const RULES_VERSION = 2
 
 export interface RuleSpec {
   key: keyof Rules
@@ -56,11 +56,27 @@ export interface Rules {
   ramDamage: number
   carSpeed: number
   carGrip: number
+  collectToWin: number
+  collectDrop: number
+  tokenEvery: number
+  maxTokens: number
+  haulToWin: number
+  crateEvery: number
+  maxCrates: number
+  maxTow: number
+  towSlow: number
+  crateHold: number
+  flagsToWin: number
+  flagReturn: number
+  flagDrop: number
+  flagSlow: number
+  baseScore: number
+  captureSeconds: number
 }
 
 export const RULE_SPECS: readonly RuleSpec[] = [
-  { key: 'killsToWin', label: 'Kills to win', group: 'Match', min: 1, max: 30, step: 1, default: 5 },
-  { key: 'timeLimit', label: 'Time limit', group: 'Match', min: 0, max: 30, step: 1, default: 6, unit: 'min', help: '0 for none. At the whistle the most kills wins; a tie plays on to the next kill.' },
+  { key: 'killsToWin', label: 'Kills to win', group: 'Match', min: 1, max: 30, step: 1, default: 5, help: 'Deathmatch. The other modes have their own target below.' },
+  { key: 'timeLimit', label: 'Time limit', group: 'Match', min: 0, max: 30, step: 1, default: 6, unit: 'min', help: '0 for none. At the whistle the higher score wins; a tie plays on to the next point.' },
   { key: 'maxHealth', label: 'Armour', group: 'Match', min: 20, max: 400, step: 10, default: 100 },
   { key: 'respawnSeconds', label: 'Respawn wait', group: 'Match', min: 1, max: 10, step: 0.5, default: 3, unit: 's' },
 
@@ -95,6 +111,26 @@ export const RULE_SPECS: readonly RuleSpec[] = [
 
   { key: 'carSpeed', label: 'Car top speed', group: 'Cars', min: 0.5, max: 2, step: 0.05, default: 1, unit: '×' },
   { key: 'carGrip', label: 'Car grip', group: 'Cars', min: 0.4, max: 2, step: 0.05, default: 1, unit: '×' },
+
+  { key: 'collectToWin', label: 'Tokens to win', group: 'Collect', min: 3, max: 50, step: 1, default: 10 },
+  { key: 'collectDrop', label: 'A wreck spills', group: 'Collect', min: 0, max: 100, step: 10, default: 50, unit: '%', help: 'Of the tokens it was carrying, scattered where it died for anyone to take.' },
+  { key: 'tokenEvery', label: 'A token every', group: 'Collect', min: 0.5, max: 20, step: 0.5, default: 2.5, unit: 's' },
+  { key: 'maxTokens', label: 'Most tokens out', group: 'Collect', min: 1, max: 40, step: 1, default: 8 },
+
+  { key: 'haulToWin', label: 'Crates to win', group: 'Haul', min: 1, max: 30, step: 1, default: 6 },
+  { key: 'crateEvery', label: 'A crate every', group: 'Haul', min: 1, max: 30, step: 0.5, default: 5, unit: 's' },
+  { key: 'maxCrates', label: 'Most crates out', group: 'Haul', min: 1, max: 12, step: 1, default: 4 },
+  { key: 'maxTow', label: 'Crates a car can tow', group: 'Haul', min: 1, max: 5, step: 1, default: 3 },
+  { key: 'towSlow', label: 'Each crate leaves', group: 'Haul', min: 0.5, max: 1, step: 0.05, default: 0.9, unit: '× speed' },
+  { key: 'crateHold', label: 'A tow line takes', group: 'Haul', min: 1, max: 100, step: 1, default: 15, unit: 'damage', help: 'Before shooting it cuts the crate, and everything behind it, loose.' },
+
+  { key: 'flagsToWin', label: 'Captures to win', group: 'Capture the flag', min: 1, max: 10, step: 1, default: 3 },
+  { key: 'flagReturn', label: 'A dropped flag goes home after', group: 'Capture the flag', min: 3, max: 60, step: 1, default: 15, unit: 's' },
+  { key: 'flagDrop', label: 'A carrier drops the flag after', group: 'Capture the flag', min: 5, max: 200, step: 5, default: 40, unit: 'damage' },
+  { key: 'flagSlow', label: 'Carrying the flag leaves', group: 'Capture the flag', min: 0.5, max: 1, step: 0.05, default: 0.9, unit: '× speed' },
+
+  { key: 'baseScore', label: 'Points to win', group: 'Bases', min: 20, max: 1000, step: 10, default: 150, help: 'Each pad you hold earns a point a second.' },
+  { key: 'captureSeconds', label: 'Parked to take a pad', group: 'Bases', min: 0.5, max: 10, step: 0.5, default: 3, unit: 's', help: "From grey. One of the other car's takes twice as long: it goes grey on the way." },
 ]
 
 export function defaultRules(): Rules {

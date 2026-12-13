@@ -19,10 +19,17 @@
         <div class="panel menu-panel">
           <h1 class="logo">CARNAGE</h1>
           <p class="tagline">Two cars. One big arena. Not enough gas.</p>
-          <label class="field arena-field">
-            <span>Arena</span>
-            <select id="arena-select"></select>
-          </label>
+          <div class="match-fields">
+            <label class="field arena-field">
+              <span>Arena</span>
+              <select id="arena-select"></select>
+            </label>
+            <label class="field arena-field">
+              <span>Mode</span>
+              <select id="mode-select"></select>
+            </label>
+          </div>
+          <p id="mode-summary" class="mode-summary"></p>
           <div class="menu-buttons">
             <button type="button" class="big" data-go="local">Two players · one keyboard</button>
             <button type="button" class="big" data-go="cpu">Against the computer</button>
@@ -80,7 +87,8 @@
       <section id="help" class="screen" hidden>
         <div class="panel wide">
           <h2>How to play</h2>
-          <p>Wreck the other car. First to the kill target wins; if the clock runs out, the most kills wins, and a tie goes to sudden death.</p>
+          <p>Pick a mode on the menu. In every one, the clock running out gives the match to the higher score, and a tie goes to sudden death: the next point wins.</p>
+          <div id="help-modes" class="legend"></div>
           <p>Your gun is always loaded. Everything else is lying about the arena: drive over it to take it. A weapon comes back every few seconds somewhere new. <strong>Watch your fuel</strong>: run dry and the engine stops, though you can still steer, brake and shoot. Gas cans turn up all over.</p>
           <p>Somewhere in every arena is a <strong>shrine</strong>, glowing purple, usually at the end of a narrow way. It always holds something good, and it refills.</p>
           <div id="help-pickups" class="legend"></div>

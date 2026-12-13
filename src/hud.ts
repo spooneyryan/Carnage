@@ -4,7 +4,7 @@
 
 import { mountHud, normalizeHud, type HudDefinition } from '@ccllc/arcade/hud'
 import { PICKUP_LABELS } from './render/art.js'
-import { TPS, type State } from './sim/index.js'
+import { TPS, carriedFlag, modeInfo, scoreOf, type State } from './sim/index.js'
 
 function carnageHud(seat: number): HudDefinition {
   const accent = seat === 0 ? '#ff6a5a' : '#5aa8ff'
@@ -13,11 +13,12 @@ function carnageHud(seat: number): HudDefinition {
     fields: [
       { id: 'armour', kind: 'bar', label: 'Armour', showLabel: true, slot: 'top-left', full: 100, low: 30, readout: 'none' },
       { id: 'fuel', kind: 'bar', label: 'Fuel', showLabel: true, slot: 'top-left', full: 100, low: 25, readout: 'percent' },
-      { id: 'score', kind: 'text', label: 'Kills', showLabel: true, slot: 'top-right', size: 'medium', maxLength: 20 },
+      { id: 'score', kind: 'text', label: 'Score', showLabel: false, slot: 'top-right', size: 'medium', maxLength: 30 },
       { id: 'clock', kind: 'time', label: 'Time', showLabel: false, slot: 'top-center', format: 'm:ss' },
       { id: 'gun', kind: 'text', label: 'Gun', showLabel: true, slot: 'bottom-left', maxLength: 30 },
       { id: 'special', kind: 'text', label: 'Special', showLabel: true, slot: 'bottom-left', maxLength: 30 },
       { id: 'message', kind: 'text', label: 'Message', showLabel: false, slot: 'center', size: 'large', maxLength: 40 },
+      { id: 'goal', kind: 'text', label: 'Goal', showLabel: false, slot: 'bottom-center', maxLength: 60 },
     ],
     style: {
       font: '"Bahnschrift", "Arial Narrow", system-ui, sans-serif',
@@ -36,6 +37,40 @@ function carnageHud(seat: number): HudDefinition {
       low: '#ff3b2f',
     },
   })
+}
+
+/** One line on what to do next in this mode, from where this car stands. */
+function goalLine(state: State, seat: number): string {
+  const car = state.cars[seat]!
+  switch (state.mode) {
+    case 'collect': {
+      const foe = state.cars[1 - seat]!
+      return foe.score > 0 ? `Wreck them: they spill ${state.rules.collectDrop}% of their ${foe.score}` : 'Grab the tokens'
+    }
+    case 'haul':
+      if (car.towing >= state.rules.maxTow) return `Towing ${car.towing}, all you can: take them home`
+      if (car.towing > 0) return `Towing ${car.towing} · take them home, or hitch another`
+      return 'Drive over a crate to hitch it, then tow it home'
+    case 'flag': {
+      const mine = state.flags[seat]
+      if (!mine) return ''
+      if (carriedFlag(state, seat)) return mine.home ? 'You have their flag! Take it home' : 'Their flag! Yours is out: get it back to score'
+      if (mine.carrier >= 0) return 'They have your flag! Wreck them'
+      if (!mine.home) return 'Your flag is down: touch it to send it home'
+      return 'Take their flag back to your base'
+    }
+    case 'bases': {
+      const held = state.pads.filter((pad) => pad.owner === seat).length
+      const taking = state.pads.find((pad) => pad.by === seat && pad.progress > 0)
+      if (taking) {
+        const need = Math.max(1, state.rules.captureSeconds * TPS)
+        return `Taking the pad · ${Math.min(99, Math.floor((taking.progress / need) * 100))}%`
+      }
+      return `You hold ${held} of ${state.pads.length} pads · park on one to take it`
+    }
+    default:
+      return ''
+  }
 }
 
 export interface ViewHud {
@@ -71,10 +106,12 @@ export function createViewHud(parent: HTMLElement, seat: number): ViewHud {
         else if (car.fuel <= 0) message = 'Out of gas! Find a can'
         else if (state.overtime) message = 'Sudden death'
       }
+      const info = modeInfo(state.mode)
       view.update({
         armour: { value: Math.max(0, car.hp), max: state.rules.maxHealth },
         fuel: { value: car.fuel, max: 100 },
-        score: `${car.kills} – ${foe.kills} · to ${state.rules.killsToWin}`,
+        score: `${info.unit} ${scoreOf(state, car)} – ${scoreOf(state, foe)} · to ${info.target(state.rules)}`,
+        goal: goalLine(state, seat),
         clock: state.clock >= 0 ? state.clock / TPS : null,
         gun,
         special,

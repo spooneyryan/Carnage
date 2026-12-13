@@ -12,7 +12,9 @@
 import { createDocumentSession, createHistory, type DocumentSession } from '@ccllc/arcade/core'
 import {
   BUILTIN_ARENAS,
+  BASE_RADIUS,
   GROUND,
+  PAD_RADIUS,
   MAX_COLS,
   MAX_ROWS,
   MIN_COLS,
@@ -54,7 +56,8 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string): T => {
 
 // -- tools -----------------------------------------------------------------------
 
-type Tool = 'brush' | 'line' | 'rect' | 'ellipse' | 'fill' | 'pick' | 'car1' | 'car2' | 'power' | 'gas' | 'shrine' | 'erase'
+type Tool = 'brush' | 'line' | 'rect' | 'ellipse' | 'fill' | 'pick' | 'car1' | 'car2' | 'power' | 'gas' | 'shrine' | 'token' | 'crate' | 'base1' | 'base2' | 'pad' | 'erase'
+const SPOT_TOOLS: readonly Tool[] = ['power', 'gas', 'shrine', 'token', 'crate', 'base1', 'base2', 'pad']
 
 const TOOLS: ReadonlyArray<{ id: Tool; label: string; key: string }> = [
   { id: 'brush', label: 'Brush', key: 'b' },
@@ -68,6 +71,11 @@ const TOOLS: ReadonlyArray<{ id: Tool; label: string; key: string }> = [
   { id: 'power', label: 'Weapon spot', key: 'w' },
   { id: 'gas', label: 'Gas spot', key: 'g' },
   { id: 'shrine', label: 'Shrine', key: 's' },
+  { id: 'token', label: 'Token spot', key: 't' },
+  { id: 'crate', label: 'Crate spot', key: 'c' },
+  { id: 'base1', label: 'Red base', key: '3' },
+  { id: 'base2', label: 'Blue base', key: '4' },
+  { id: 'pad', label: 'Control pad', key: 'p' },
   { id: 'erase', label: 'Remove spots', key: 'x' },
 ]
 
@@ -75,7 +83,15 @@ const SPOT_STYLE: Record<SpotKind, { fill: string; letter: string }> = {
   power: { fill: '#ffb23c', letter: 'W' },
   gas: { fill: '#e0453a', letter: 'G' },
   shrine: { fill: '#d77cff', letter: '★' },
+  token: { fill: '#ffcf3c', letter: 'T' },
+  crate: { fill: '#a5743f', letter: 'C' },
+  base1: { fill: '#e0453a', letter: 'B' },
+  base2: { fill: '#3a8ee0', letter: 'B' },
+  pad: { fill: '#9c968c', letter: 'P' },
 }
+
+/** Rings drawn round the spots that cover ground: the reach of a base, a pad. */
+const SPOT_RING: Partial<Record<SpotKind, number>> = { base1: BASE_RADIUS, base2: BASE_RADIUS, pad: PAD_RADIUS }
 
 const MAX_SPOTS = 200
 
@@ -267,6 +283,17 @@ function paint(): void {
   ctx.textBaseline = 'middle'
   ctx.font = `700 ${Math.max(8, r * 1.1)}px Bahnschrift, sans-serif`
   for (const spot of spots) {
+    const ring = SPOT_RING[spot.kind]
+    if (!ring) continue
+    ctx.strokeStyle = SPOT_STYLE[spot.kind].fill
+    ctx.lineWidth = 2
+    ctx.setLineDash([6, 5])
+    ctx.beginPath()
+    ctx.arc(view.ox + spot.x * unit, view.oy + spot.y * unit, ring * unit, 0, Math.PI * 2)
+    ctx.stroke()
+    ctx.setLineDash([])
+  }
+  for (const spot of spots) {
     const x = view.ox + spot.x * unit
     const y = view.oy + spot.y * unit
     const style = SPOT_STYLE[spot.kind]
@@ -392,9 +419,16 @@ board.addEventListener('pointerdown', (event) => {
     }
     return
   }
-  if (use === 'power' || use === 'gas' || use === 'shrine') {
+  if (use === 'base1' || use === 'base2') {
     if (!inside) return
-    addSpots(use, snapSpot(at.x), snapSpot(at.y))
+    placeBase(use, snapSpot(at.x), snapSpot(at.y))
+    commit()
+    draw()
+    return
+  }
+  if (SPOT_TOOLS.includes(use)) {
+    if (!inside) return
+    addSpots(use as SpotKind, snapSpot(at.x), snapSpot(at.y))
     commit()
     draw()
     return
@@ -496,6 +530,18 @@ function addSpots(kind: SpotKind, x: number, y: number): void {
       return
     }
     spots.push({ kind, x: px, y: py })
+  }
+}
+
+/** A base is one of a kind: placing it moves it. Under a mirror the other side's lands on the twin. */
+function placeBase(kind: 'base1' | 'base2', x: number, y: number): void {
+  const other = kind === 'base1' ? 'base2' : 'base1'
+  spots = spots.filter((s) => s.kind !== kind)
+  spots.push({ kind, x, y })
+  const twin = mirrorStart(x, y, 0, cols * TILE, rows * TILE, mirror)
+  if (twin) {
+    spots = spots.filter((s) => s.kind !== other)
+    spots.push({ kind: other, x: snapSpot(twin.x), y: snapSpot(twin.y) })
   }
 }
 
@@ -867,6 +913,7 @@ function runChecks(): void {
   $('counts').textContent =
     `${cols} × ${rows} tiles, ${cols * TILE} × ${rows * TILE} pixels · ` +
     `${count('power')} weapon, ${count('gas')} gas, ${count('shrine')} shrine spots · ` +
+    `${count('token')} token, ${count('crate')} crate, ${count('pad')} pad spots, ${count('base1') + count('base2')} of 2 bases · ` +
     `${patches.used} patches of ground besides the base${patches.dropped ? `, ${patches.dropped} over the 1000 the cars can feel` : " (the cars feel up to 1000)"}`
 }
 

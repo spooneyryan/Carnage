@@ -10,9 +10,9 @@
 // is smooth on a display faster than sixty hertz.
 
 import type { SpriteAsset } from '@ccllc/arcade/sprite'
-import { TILE, type Car, type GameEvent, type PickupKind, type State } from '../sim/index.js'
+import { BASE_RADIUS, PAD_RADIUS, TILE, TPS, objectiveFor, type Car, type GameEvent, type Objective, type PickupKind, type State } from '../sim/index.js'
 import type { Workshop } from '../store.js'
-import { LIVERIES, PICKUP_LABELS, drawCar, drawPickup } from './art.js'
+import { LIVERIES, PICKUP_LABELS, drawBase, drawCar, drawCrate, drawFlag, drawPad, drawPickup } from './art.js'
 import { createEffects, type Effects } from './effects.js'
 import { createSounds, type Sounds } from './sounds.js'
 import { createTerrain, type Terrain } from './terrain.js'
@@ -224,9 +224,9 @@ export function createRenderer(): Renderer {
           }
           case 'pickup': {
             const label = PICKUP_LABELS[event.kind as PickupKind]
-            const colour = event.kind === 'gas' ? '#ff7a5c' : event.kind === 'repair' ? '#7cf09a' : '#ffe27a'
-            effects.float(event.x, event.y - 20, label.toUpperCase(), colour)
-            if (mine(event.seat)) sounds.play(event.kind === 'gas' ? 'gas' : 'pickup', 0.9)
+            const colour = event.kind === 'gas' ? '#ff7a5c' : event.kind === 'repair' ? '#7cf09a' : event.kind === 'token' ? '#ffcf3c' : '#ffe27a'
+            effects.float(event.x, event.y - 20, event.kind === 'token' ? '+1' : label.toUpperCase(), colour)
+            if (mine(event.seat)) sounds.play(event.kind === 'gas' ? 'gas' : event.kind === 'token' ? 'score' : 'pickup', event.kind === 'token' ? 0.6 : 0.9)
             break
           }
           case 'special': {
@@ -241,6 +241,35 @@ export function createRenderer(): Renderer {
           }
           case 'empty':
             if (mine(event.seat)) sounds.play('empty', 0.8)
+            break
+          case 'spilled':
+            effects.float(event.x, event.y - 60, `-${event.count} TOKEN${event.count === 1 ? '' : 'S'}`, '#ffcf3c')
+            break
+          case 'hitched':
+            effects.float(event.x, event.y - 30, 'HITCHED', '#e0c090')
+            if (mine(event.seat)) sounds.play('grab', 0.7)
+            break
+          case 'loose':
+            effects.float(event.x, event.y - 30, 'CUT LOOSE', '#ff9a6a')
+            sounds.play('grab', loudness(views, state, event.x, event.y) * 0.6)
+            break
+          case 'delivered':
+            effects.float(event.x, event.y - 40, 'DELIVERED', LIVERIES[event.seat % 2]!)
+            effects.sparks(event.x, event.y, 14, '#ffcf3c')
+            sounds.play('score', mine(event.seat) ? 0.9 : 0.5)
+            break
+          case 'flag': {
+            const words = { taken: 'FLAG TAKEN', dropped: 'FLAG DROPPED', returned: 'FLAG HOME', captured: 'CAPTURED!' }[event.action]
+            effects.float(event.x, event.y - 70, words, LIVERIES[event.flag % 2]!)
+            if (event.action === 'captured') {
+              effects.sparks(event.x, event.y, 20, '#ffcf3c')
+              sounds.play('score', 0.9)
+            } else sounds.play('grab', views.some((view) => view.seat === event.flag || view.seat === event.seat) ? 0.8 : 0.4)
+            break
+          }
+          case 'pad':
+            effects.float(event.x, event.y - 60, event.action === 'taken' ? 'PAD TAKEN' : 'PAD GREY', event.action === 'taken' ? LIVERIES[event.seat % 2]! : '#c9c2b4')
+            sounds.play(event.action === 'taken' ? 'score' : 'grab', mine(event.seat) ? 0.8 : loudness(views, state, event.x, event.y) * 0.6)
             break
           case 'killed': {
             const car = state.cars[event.seat]
@@ -319,6 +348,7 @@ export function createRenderer(): Renderer {
         ctx.restore()
 
         drawPointer(ctx, state, view, cx, cy, zoom)
+        drawGoal(ctx, objectiveFor(state, view.seat), view, cx, cy, zoom, time)
         if (options.minimap && terrain) drawMinimap(ctx, state, view, terrain, cx, cy, halfW, halfH)
       }
 
@@ -338,6 +368,24 @@ export function createRenderer(): Renderer {
           ctx.ellipse(slick.x - 10, slick.y - 8, 24, 10, 0.4, 0, Math.PI * 2)
           ctx.fill()
           ctx.globalAlpha = 1
+        }
+        // The ground a mode is played on: bases, then pads.
+        if (state.mode === 'haul' || state.mode === 'flag') {
+          state.world.bases.forEach((base, seat) => {
+            if (!visible(base.x, base.y, BASE_RADIUS + 20)) return
+            ctx.save()
+            ctx.translate(base.x, base.y)
+            drawBase(ctx, seat, BASE_RADIUS, t, seat === 0 ? 'RED BASE' : 'BLUE BASE')
+            ctx.restore()
+          })
+        }
+        const need = Math.max(1, state.rules.captureSeconds * TPS)
+        for (const pad of state.pads) {
+          if (!visible(pad.x, pad.y, PAD_RADIUS + 20)) continue
+          ctx.save()
+          ctx.translate(pad.x, pad.y)
+          drawPad(ctx, pad.owner, pad.by, pad.progress / need, PAD_RADIUS, t)
+          ctx.restore()
         }
         for (const pickup of state.pickups) {
           if (!visible(pickup.x, pickup.y, 50)) continue
@@ -363,6 +411,55 @@ export function createRenderer(): Renderer {
             ctx.fill()
           }
         }
+        // Tow lines, then the crates on them.
+        for (const crate of state.crates) {
+          if (crate.carrier < 0) continue
+          let ax: number
+          let ay: number
+          if (crate.link === 0) {
+            const p = poseAt(state, crate.carrier, alpha)
+            ax = p.x - Math.cos(p.heading) * 38
+            ay = p.y - Math.sin(p.heading) * 38
+          } else {
+            const ahead = state.crates.find((c) => c.carrier === crate.carrier && c.link === crate.link - 1)
+            if (!ahead) continue
+            ax = ahead.x
+            ay = ahead.y
+          }
+          if (!visible(ax, ay, 120)) continue
+          ctx.strokeStyle = '#2a1d10'
+          ctx.lineWidth = 4
+          ctx.beginPath()
+          ctx.moveTo(ax, ay)
+          ctx.lineTo(crate.x, crate.y)
+          ctx.stroke()
+          ctx.strokeStyle = LIVERIES[crate.carrier % 2]!
+          ctx.lineWidth = 2
+          ctx.stroke()
+        }
+        for (const crate of state.crates) {
+          if (!visible(crate.x, crate.y, 40)) continue
+          ctx.save()
+          ctx.translate(crate.x, crate.y)
+          ctx.rotate(Math.atan2(crate.vy, crate.vx) * 0.15 + crate.id)
+          drawCrate(ctx, crate.carrier)
+          ctx.restore()
+        }
+        // Flags on the ground: at home, or dropped with a ring running down to its return.
+        for (const flag of state.flags) {
+          if (flag.carrier >= 0 || !visible(flag.x, flag.y, 80)) continue
+          ctx.save()
+          ctx.translate(flag.x, flag.y)
+          if (!flag.home) {
+            ctx.strokeStyle = LIVERIES[flag.seat % 2]!
+            ctx.lineWidth = 4
+            ctx.beginPath()
+            ctx.arc(0, 0, 34, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (flag.returnTicks / (state.rules.flagReturn * TPS)))
+            ctx.stroke()
+          }
+          drawFlag(ctx, flag.seat, t + flag.seat)
+          ctx.restore()
+        }
         for (const car of state.cars) {
           if (!car.alive) continue
           const p = poseAt(state, car.seat, alpha)
@@ -380,6 +477,16 @@ export function createRenderer(): Renderer {
             sprite: carSprites[car.seat % 2] ?? null,
             time: t,
           })
+          ctx.restore()
+        }
+        // A carried flag flies from its carrier's roof.
+        for (const flag of state.flags) {
+          if (flag.carrier < 0) continue
+          const p = poseAt(state, flag.carrier, alpha)
+          if (!visible(p.x, p.y, 80)) continue
+          ctx.save()
+          ctx.translate(p.x, p.y + 4)
+          drawFlag(ctx, flag.seat, t, 0.8)
           ctx.restore()
         }
         ctx.lineCap = 'round'
@@ -464,7 +571,66 @@ function drawPointer(ctx: CanvasRenderingContext2D, state: State, view: View, cx
   ctx.fillText(`${metres} m`, px - Math.cos(angle) * 26, py - Math.sin(angle) * 26 + 4)
 }
 
-const PICKUP_DOT: Record<string, string> = { gas: '#ff5a3c', repair: '#55e07a' }
+const GOAL_WORDS: Record<Objective['what'], string> = { token: 'TOKEN', crate: 'CRATE', home: 'HOME', flag: 'FLAG', pad: 'PAD', car: '' }
+
+/**
+ * Where this view's car should be going in the mode: a bobbing marker over
+ * it when it is on screen, an arrow at the edge with how far when it is not.
+ * Nothing for a chase, which the other car's own arrow already points at.
+ */
+function drawGoal(ctx: CanvasRenderingContext2D, goal: Objective | null, view: View, cx: number, cy: number, zoom: number, time: number): void {
+  if (!goal || goal.what === 'car') return
+  const dx = (goal.x - cx) * zoom
+  const dy = (goal.y - cy) * zoom
+  const halfW = view.w / 2 - 30
+  const halfH = view.h / 2 - 30
+  const words = GOAL_WORDS[goal.what]
+  ctx.save()
+  ctx.font = '800 12px Bahnschrift, system-ui, sans-serif'
+  ctx.textAlign = 'center'
+  ctx.fillStyle = '#ffe27a'
+  ctx.strokeStyle = '#000'
+  ctx.lineWidth = 2
+  if (Math.abs(dx) < halfW && Math.abs(dy) < halfH) {
+    const px = view.x + view.w / 2 + dx
+    const py = view.y + view.h / 2 + dy - 70 * zoom - Math.abs(Math.sin(time * 4)) * 8
+    ctx.beginPath()
+    ctx.moveTo(px - 9, py - 10)
+    ctx.lineTo(px + 9, py - 10)
+    ctx.lineTo(px, py)
+    ctx.closePath()
+    ctx.fill()
+    ctx.stroke()
+    ctx.strokeText(words, px, py - 15)
+    ctx.fillText(words, px, py - 15)
+    ctx.restore()
+    return
+  }
+  const scale = Math.min(halfW / Math.abs(dx || 1), halfH / Math.abs(dy || 1))
+  const px = view.x + view.w / 2 + dx * scale
+  const py = view.y + view.h / 2 + dy * scale
+  const angle = Math.atan2(dy, dx)
+  ctx.translate(px, py)
+  ctx.save()
+  ctx.rotate(angle)
+  ctx.beginPath()
+  ctx.moveTo(14, 0)
+  ctx.lineTo(-8, -9)
+  ctx.lineTo(-3, 0)
+  ctx.lineTo(-8, 9)
+  ctx.closePath()
+  ctx.fill()
+  ctx.stroke()
+  ctx.restore()
+  const metres = Math.round(Math.hypot(goal.x - cx, goal.y - cy) / 40)
+  const lx = -Math.cos(angle) * 30
+  const ly = -Math.sin(angle) * 30
+  ctx.strokeText(`${words} ${metres} m`, lx, ly + 4)
+  ctx.fillText(`${words} ${metres} m`, lx, ly + 4)
+  ctx.restore()
+}
+
+const PICKUP_DOT: Record<string, string> = { gas: '#ff5a3c', repair: '#55e07a', token: '#ffcf3c' }
 
 function drawMinimap(ctx: CanvasRenderingContext2D, state: State, view: View, terrain: Terrain, cx: number, cy: number, halfW: number, halfH: number): void {
   const world = state.world
@@ -484,6 +650,35 @@ function drawMinimap(ctx: CanvasRenderingContext2D, state: State, view: View, te
   for (const pickup of state.pickups) {
     ctx.fillStyle = pickup.shrine ? '#d77cff' : PICKUP_DOT[pickup.kind] ?? '#ffd23c'
     ctx.fillRect(x + pickup.x * k - 1.5, y + pickup.y * k - 1.5, 3, 3)
+  }
+  if (state.mode === 'haul' || state.mode === 'flag') {
+    state.world.bases.forEach((base, seat) => {
+      ctx.strokeStyle = LIVERIES[seat % 2]!
+      ctx.lineWidth = 2
+      ctx.beginPath()
+      ctx.arc(x + base.x * k, y + base.y * k, Math.max(4, BASE_RADIUS * k), 0, Math.PI * 2)
+      ctx.stroke()
+    })
+  }
+  for (const pad of state.pads) {
+    ctx.fillStyle = pad.owner >= 0 ? LIVERIES[pad.owner % 2]! : '#9c968c'
+    ctx.fillRect(x + pad.x * k - 3.5, y + pad.y * k - 3.5, 7, 7)
+  }
+  for (const crate of state.crates) {
+    ctx.fillStyle = '#c08a4a'
+    ctx.fillRect(x + crate.x * k - 2, y + crate.y * k - 2, 4, 4)
+  }
+  for (const flag of state.flags) {
+    ctx.fillStyle = LIVERIES[flag.seat % 2]!
+    ctx.strokeStyle = '#000'
+    ctx.lineWidth = 1
+    ctx.beginPath()
+    ctx.moveTo(x + flag.x * k, y + flag.y * k - 6)
+    ctx.lineTo(x + flag.x * k + 6, y + flag.y * k - 3)
+    ctx.lineTo(x + flag.x * k, y + flag.y * k)
+    ctx.closePath()
+    ctx.fill()
+    ctx.stroke()
   }
   for (const car of state.cars) {
     if (!car.alive) continue

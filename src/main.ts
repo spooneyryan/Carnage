@@ -22,8 +22,12 @@ import { PICKUP_LABELS, drawPickupIcon } from './render/art.js'
 import { createRenderer, type View } from './render/renderer.js'
 import { createSession, type OnlineSession } from './net/session.js'
 import {
+  GAME_MODES,
   PICKUP_KINDS,
   TPS,
+  modeInfo,
+  normalizeMode,
+  scoreOf,
   buildMatch,
   drainEvents,
   normalizeSetup,
@@ -104,9 +108,29 @@ arenaSelect.addEventListener('change', () => {
   startAttract()
 })
 
+// -- the mode ---------------------------------------------------------------------
+
+const modeSelect = $<HTMLSelectElement>('mode-select')
+for (const info of GAME_MODES) {
+  const option = document.createElement('option')
+  option.value = info.id
+  option.textContent = info.name
+  modeSelect.append(option)
+}
+modeSelect.value = normalizeMode(preferences.get('mode'))
+const showModeSummary = () => {
+  $('mode-summary').textContent = modeInfo(normalizeMode(modeSelect.value)).summary
+}
+showModeSummary()
+modeSelect.addEventListener('change', () => {
+  preferences.set('mode', modeSelect.value)
+  showModeSummary()
+  startAttract()
+})
+
 function chosenSetup(): MatchSetup {
   const choice = arenaChoices().find((c) => c.key === arenaSelect.value) ?? arenaChoices()[0]!
-  return normalizeSetup({ arena: choice.load(), rules: loadRules() })
+  return normalizeSetup({ arena: choice.load(), mode: modeSelect.value, rules: loadRules() })
 }
 
 // -- views and HUDs --------------------------------------------------------------------
@@ -273,7 +297,7 @@ function openLobby(kind: 'host' | 'join'): void {
   lobbyStatus.textContent = ''
   $<HTMLInputElement>('host-name').value = preferences.get('name')
   const setup = chosenSetup()
-  $('host-arena').textContent = `Arena: ${setup.arena.name}. The other player plays by your rules (Settings, Rules).`
+  $('host-arena').textContent = `${modeInfo(setup.mode).name} on ${setup.arena.name}. The other player plays by your rules (Settings, Rules).`
   if (kind === 'join') ensureSession().list()
 }
 
@@ -354,6 +378,18 @@ for (const tab of document.querySelectorAll<HTMLButtonElement>('[data-tab]')) {
 }
 
 function buildHelp(): void {
+  const modes = $('help-modes')
+  modes.replaceChildren()
+  for (const info of GAME_MODES) {
+    const row = document.createElement('div')
+    row.className = 'mode-row'
+    const name = document.createElement('strong')
+    name.textContent = info.name
+    const text = document.createElement('p')
+    text.textContent = info.summary
+    row.append(name, text)
+    modes.append(row)
+  }
   const legend = $('help-pickups')
   legend.replaceChildren()
   const blurbs: Record<string, string> = {
@@ -365,6 +401,7 @@ function buildHelp(): void {
     bomb: 'Drop it behind you; it goes off when the other car comes near, or after four seconds.',
     missile: 'Fire it ahead; it steers itself at the other car.',
     nitro: 'A burst of speed.',
+    token: 'Collect mode: one point. A wrecked car spills some of its tokens.',
   }
   for (const kind of PICKUP_KINDS) {
     const row = document.createElement('div')
@@ -421,7 +458,7 @@ $('again').addEventListener('click', () => {
     return
   }
   if (lastSetup && (mode === 'local' || mode === 'cpu')) {
-    beginLocal(mode, normalizeSetup({ arena: lastSetup.arena, rules: loadRules() }))
+    beginLocal(mode, normalizeSetup({ arena: lastSetup.arena, mode: lastSetup.mode, rules: loadRules() }))
     show(null)
   }
 })
@@ -535,7 +572,8 @@ function showResults(current: State): void {
   const winner = current.winner
   $('results-title').textContent = winner < 0 ? 'A draw' : `${names[winner]} ${names[winner] === 'You' || names[winner] === 'They' ? 'win' : 'wins'}!`
   $('results-title').className = winner === 0 ? 'red' : winner === 1 ? 'blue' : ''
-  $('results-score').textContent = `${a.kills} – ${b.kills}`
+  const unit = modeInfo(current.mode).unit.toLowerCase()
+  $('results-score').textContent = current.mode === 'deathmatch' ? `${a.kills} – ${b.kills}` : `${scoreOf(current, a)} – ${scoreOf(current, b)} ${unit} · ${a.kills} – ${b.kills} kills`
   $('results-note').textContent = mode === 'online' ? 'Again asks the other player for a rematch.' : ''
   show('results')
 }
@@ -549,7 +587,7 @@ if (testArena) {
   $('quit').textContent = 'Back to the editor'
   $('results-menu').textContent = 'Back to the editor'
   void renderer.sounds.resume()
-  beginLocal('cpu', normalizeSetup({ arena: testArena, rules: loadRules() }))
+  beginLocal('cpu', normalizeSetup({ arena: testArena, mode: preferences.get('mode'), rules: loadRules() }))
   show(null)
   toast(`Test drive: ${testArena.name}. Esc, then Back to the editor, when you are done.`, 5000)
 } else {

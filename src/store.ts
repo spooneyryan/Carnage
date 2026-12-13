@@ -84,6 +84,7 @@ export interface Preferences extends Record<string, unknown> {
   minimap: boolean
   name: string
   arena: string
+  mode: string
 }
 
 export const preferences = defineSettings<Preferences>({
@@ -99,6 +100,7 @@ export const preferences = defineSettings<Preferences>({
     minimap: { type: 'boolean', default: true },
     name: { type: 'string', default: 'Driver', maxLength: 24 },
     arena: { type: 'string', default: 'builtin:quarry', maxLength: 80 },
+    mode: { type: 'string', default: 'deathmatch', maxLength: 20 },
   },
 })
 
@@ -188,7 +190,7 @@ export const saveBindings = (bindings: Bindings): void => writeJson('carnage.key
 
 // -- the workshop: car art, sounds, explosions ------------------------------------
 
-export const SOUND_SLOTS = ['gun', 'spread', 'missile', 'bomb', 'oil', 'nitro', 'boom', 'wreck', 'hit', 'pickup', 'gas', 'empty', 'crash', 'count'] as const
+export const SOUND_SLOTS = ['gun', 'spread', 'missile', 'bomb', 'oil', 'nitro', 'boom', 'wreck', 'hit', 'pickup', 'gas', 'empty', 'crash', 'count', 'score', 'grab'] as const
 export type SoundSlot = (typeof SOUND_SLOTS)[number]
 export const BURST_SLOTS = ['small', 'big', 'car', 'spark'] as const
 export type BurstSlot = (typeof BURST_SLOTS)[number]

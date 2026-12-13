@@ -164,6 +164,11 @@ input[type="range"] { accent-color: var(--accent); }
 }
 .tagline { margin: 8px 0 20px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.12em; font-size: 14px; }
 .arena-field { text-align: left; margin-bottom: 16px; }
+.match-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.mode-summary { margin: -6px 0 16px; min-height: 2.6em; font-size: 13px; line-height: 1.35; color: var(--muted); text-align: left; }
+.mode-row { display: grid; grid-template-columns: 11em 1fr; gap: 12px; align-items: baseline; padding: 4px 0; }
+.mode-row strong { color: var(--accent); }
+.mode-row p { margin: 0; }
 .menu-buttons { display: grid; gap: 10px; }
 .menu-tools { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 16px; }
 .menu-tools .tool { font-size: 13px; padding: 7px 12px; }

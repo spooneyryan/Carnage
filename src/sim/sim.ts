@@ -13,7 +13,8 @@
 // The cars are GameBase's racing rig (`stepRacingCar`): a body on two
 // friction-limited axles over the arena's ground. Everything else — guns,
 // pickups, fuel, slicks, bombs, missiles, walls of rock, who killed whom —
-// is this game's, and is here.
+// is this game's, and is here, and so is each way to win (`modes.ts` names
+// them): tokens to collect, crates on tow lines, flags, and control pads.
 //
 // What happens is reported as events (`drainEvents`), which the renderer
 // turns into sound and fire. A rollback replays ticks, so nothing in here
@@ -35,6 +36,7 @@ import {
 import { FINGERPRINT_SEED, mixFloat, mixInt, nextInt, nextRandom, type RandomState } from '@ccllc/coop/determinism'
 import { PIT, TILE, buildArena, discClear, solidAt, tileAt, type ArenaDoc, type ArenaWorld } from './arena.js'
 import { BRAKE, FIRE, GAS, HANDBRAKE, LEFT, RIGHT, SPECIAL, held, type Input } from './input.js'
+import { modeInfo, normalizeMode, type GameMode } from './modes.js'
 import { normalizeRules, type Rules } from './rules.js'
 
 export const TPS = 60
@@ -65,9 +67,9 @@ const TAIL = CAR_SPEC.length / 2 + 4
 
 export type GunMod = 'none' | 'spread' | 'reverse'
 export type Special = 'none' | 'oil' | 'bomb' | 'missile' | 'nitro'
-export type PickupKind = 'gas' | 'repair' | 'spread' | 'reverse' | 'oil' | 'bomb' | 'missile' | 'nitro'
+export type PickupKind = 'gas' | 'repair' | 'spread' | 'reverse' | 'oil' | 'bomb' | 'missile' | 'nitro' | 'token'
 
-export const PICKUP_KINDS: readonly PickupKind[] = ['gas', 'repair', 'spread', 'reverse', 'oil', 'bomb', 'missile', 'nitro']
+export const PICKUP_KINDS: readonly PickupKind[] = ['gas', 'repair', 'spread', 'reverse', 'oil', 'bomb', 'missile', 'nitro', 'token']
 
 export interface Car {
   seat: number
@@ -98,6 +100,57 @@ export interface Car {
   specialWas: boolean
   /** Throttle this tick, 0 or 1, for the renderer's exhaust and sound. */
   throttle: number
+  /** The mode's score: tokens held, crates delivered, flags captured, points. */
+  score: number
+  /** Ticks of pad-holding not yet a whole point (bases). */
+  scoreTicks: number
+  /** Crates on this car's tow line (haul). */
+  towing: number
+  /** Damage taken since this car took the flag it carries (flag). */
+  carryDamage: number
+}
+
+/** A crate (haul): loose on the ground, or on a car's tow line, `link` places along it. */
+export interface Crate {
+  id: number
+  x: number
+  y: number
+  vx: number
+  vy: number
+  /** The seat towing it, or -1 when loose. */
+  carrier: number
+  /** 0 is hitched to the car, 1 to that crate, and so on. */
+  link: number
+  /** Damage its line takes before it is cut. */
+  hold: number
+  /** The seat that just lost it, which cannot hitch it again for a moment. */
+  guardSeat: number
+  guardTicks: number
+}
+
+/** One side's flag (flag): at its base, carried by the other car, or dropped. */
+export interface Flag {
+  /** Whose flag it is. */
+  seat: number
+  x: number
+  y: number
+  carrier: number
+  home: boolean
+  /** Ticks until a dropped flag goes home by itself. */
+  returnTicks: number
+  guardSeat: number
+  guardTicks: number
+}
+
+/** A control pad (bases). */
+export interface Pad {
+  x: number
+  y: number
+  /** Who holds it, or -1 for grey. */
+  owner: number
+  /** Who is parked on it, taking it, and how far they have got, in ticks. */
+  by: number
+  progress: number
 }
 
 export interface Bullet {
@@ -157,6 +210,12 @@ export type GameEvent =
   | { type: 'respawn'; seat: number }
   | { type: 'overtime' }
   | { type: 'won'; seat: number }
+  | { type: 'spilled'; seat: number; count: number; x: number; y: number }
+  | { type: 'hitched'; seat: number; x: number; y: number }
+  | { type: 'loose'; seat: number; x: number; y: number }
+  | { type: 'delivered'; seat: number; x: number; y: number }
+  | { type: 'flag'; seat: number; flag: number; action: 'taken' | 'dropped' | 'returned' | 'captured'; x: number; y: number }
+  | { type: 'pad'; seat: number; pad: number; action: 'grey' | 'taken'; x: number; y: number }
 
 export interface Dynamic extends RandomState {
   tick: number
@@ -179,11 +238,17 @@ export interface Dynamic extends RandomState {
   bombs: Bomb[]
   slicks: Slick[]
   pickups: Pickup[]
+  tokenTimer: number
+  crateTimer: number
+  crates: Crate[]
+  flags: Flag[]
+  pads: Pad[]
 }
 
 /** A match: what never changes during it, and what does. */
 export interface State extends Dynamic {
   world: ArenaWorld
+  mode: GameMode
   rules: Rules
   tune: RacingTune
   feel: RacingFeel
@@ -192,6 +257,7 @@ export interface State extends Dynamic {
 
 export interface MatchSetupLike {
   arena: ArenaDoc | unknown
+  mode?: GameMode | unknown
   rules: Rules | unknown
 }
 
@@ -210,8 +276,10 @@ export function createMatch(seed: number, setup: MatchSetupLike, world?: ArenaWo
   const rules = normalizeRules(setup.rules)
   const arena = world ?? buildArena(setup.arena)
   const feel = normalizeRacingFeel({ preset: 'stadium', maxSpeed: 1800, maxYaw: 12, wallBounce: 0.35, wallFriction: 0.25, carBounce: 0.4, spinTicks: 60 })
+  const mode = normalizeMode(setup.mode)
   const state: State = {
     world: arena,
+    mode,
     rules,
     tune: carTune(rules),
     feel,
@@ -233,6 +301,11 @@ export function createMatch(seed: number, setup: MatchSetupLike, world?: ArenaWo
     bombs: [],
     slicks: [],
     pickups: [],
+    tokenTimer: Math.round(rules.tokenEvery * TPS),
+    crateTimer: Math.round(rules.crateEvery * TPS),
+    crates: [],
+    flags: [],
+    pads: [],
   }
   for (let seat = 0; seat < SEATS; seat += 1) {
     const spawn = arena.spawns[seat % arena.spawns.length]!
@@ -258,8 +331,21 @@ export function createMatch(seed: number, setup: MatchSetupLike, world?: ArenaWo
       lastHitTick: -10000,
       specialWas: false,
       throttle: 0,
+      score: 0,
+      scoreTicks: 0,
+      towing: 0,
+      carryDamage: 0,
     })
   }
+  if (mode === 'flag') {
+    for (let seat = 0; seat < SEATS; seat += 1) {
+      const base = arena.bases[seat]!
+      state.flags.push({ seat, x: base.x, y: base.y, carrier: -1, home: true, returnTicks: 0, guardSeat: -1, guardTicks: 0 })
+    }
+  }
+  if (mode === 'bases') for (const pad of arena.pads) state.pads.push({ x: pad.x, y: pad.y, owner: -1, by: -1, progress: 0 })
+  if (mode === 'collect') for (let i = 0; i < 3; i += 1) spawnToken(state)
+  if (mode === 'haul') for (let i = 0; i < Math.min(2, rules.maxCrates); i += 1) spawnCrate(state)
   // Something to fight over from the first second.
   for (let i = 0; i < Math.min(3, arena.gas.length); i += 1) spawnGas(state)
   for (let i = 0; i < Math.min(4, arena.power.length + 2); i += 1) spawnPower(state)
@@ -291,6 +377,9 @@ export function step(state: State, inputs: readonly Input[]): void {
   tickSlicks(state)
   collectPickups(state)
   spawnPickups(state)
+  if (state.mode === 'haul') runCrates(state)
+  else if (state.mode === 'flag') runFlags(state)
+  else if (state.mode === 'bases') runPads(state)
   settleDeaths(state)
   runClock(state)
 }
@@ -323,7 +412,7 @@ function driveCar(state: State, car: Car, input: Input): void {
   // Out of gas, "back" still brakes a rolling car; it cannot drive it backwards.
   CONTROL.brake = brake && (hasFuel || forward > 5) ? 1 : 0
   CONTROL.handbrake = held(input, HANDBRAKE)
-  CONTROL.pace = car.nitroTicks > 0 ? rules.nitroBoost : 1
+  CONTROL.pace = (car.nitroTicks > 0 ? rules.nitroBoost : 1) * loadPace(state, car)
   if (car.nitroTicks > 0) car.nitroTicks -= 1
   car.throttle = CONTROL.throttle
 
@@ -657,6 +746,7 @@ function moveBullets(state: State): void {
         state.events.push({ type: 'hit', seat: -1, by: bullet.owner, x: bullet.x, y: bullet.y, damage: 0 })
         continue outer
       }
+      if (state.crates.length > 0 && shootCrate(state, bullet)) continue outer
       for (const car of state.cars) {
         if (!car.alive || car.seat === bullet.owner) continue
         if (inCar(state, car, bullet.x, bullet.y, 3)) {
@@ -744,6 +834,11 @@ function tickSlicks(state: State): void {
 /** Damage falling off to nothing at the edge, and a shove outwards. Hurts its owner too, at half. */
 function explode(state: State, x: number, y: number, radius: number, damage: number, owner: number, size: 'small' | 'big'): void {
   state.events.push({ type: 'boom', x, y, size })
+  // A blast cuts every line it reaches that is not its owner's.
+  for (const crate of state.crates) {
+    if (crate.carrier < 0 || crate.carrier === owner) continue
+    if (hypot(crate.x - x, crate.y - y) < radius + CRATE_RADIUS) cutLine(state, crate.carrier, crate.link)
+  }
   for (const car of state.cars) {
     if (!car.alive) continue
     const dx = car.rig.x - x
@@ -770,6 +865,10 @@ function hurt(state: State, car: Car, damage: number, by: number, x: number, y: 
     car.lastHitTick = state.tick
   }
   state.events.push({ type: 'hit', seat: car.seat, by, x, y, damage })
+  if (state.mode === 'flag' && carriedFlag(state, car.seat)) {
+    car.carryDamage += damage
+    if (car.carryDamage >= state.rules.flagDrop) dropFlag(state, car)
+  }
 }
 
 // -- pickups --------------------------------------------------------------------------
@@ -798,6 +897,11 @@ function occupied(state: State, x: number, y: number): boolean {
   for (const pickup of state.pickups) {
     const dx = pickup.x - x
     const dy = pickup.y - y
+    if (dx * dx + dy * dy < 80 * 80) return true
+  }
+  for (const crate of state.crates) {
+    const dx = crate.x - x
+    const dy = crate.y - y
     if (dx * dx + dy * dy < 80 * 80) return true
   }
   return false
@@ -840,6 +944,11 @@ function spawnPower(state: State): void {
   if (place) addPickup(state, pickFrom(state, POWER_TABLE), place.x, place.y, place.spot, false)
 }
 
+function spawnToken(state: State): void {
+  const place = placeFor(state, state.world.tokens, nextInt(state, 10) < 3)
+  if (place) addPickup(state, 'token', place.x, place.y, place.spot, false)
+}
+
 function spawnShrine(state: State, index: number): void {
   const shrine = state.world.shrines[index]
   if (!shrine) return
@@ -851,10 +960,28 @@ function spawnPickups(state: State): void {
   const { rules } = state
   let gas = 0
   let power = 0
+  let tokens = 0
   for (const pickup of state.pickups) {
     if (pickup.shrine) continue
     if (pickup.kind === 'gas') gas += 1
+    else if (pickup.kind === 'token') tokens += 1
     else power += 1
+  }
+  if (state.mode === 'collect') {
+    state.tokenTimer -= 1
+    if (state.tokenTimer <= 0) {
+      state.tokenTimer = Math.round(rules.tokenEvery * TPS)
+      if (tokens < rules.maxTokens) spawnToken(state)
+    }
+  }
+  if (state.mode === 'haul') {
+    state.crateTimer -= 1
+    if (state.crateTimer <= 0) {
+      state.crateTimer = Math.round(rules.crateEvery * TPS)
+      let loose = 0
+      for (const crate of state.crates) if (crate.carrier < 0) loose += 1
+      if (state.crates.length < rules.maxCrates + SEATS * rules.maxTow && loose < rules.maxCrates) spawnCrate(state)
+    }
   }
   state.gasTimer -= 1
   if (state.gasTimer <= 0) {
@@ -908,6 +1035,10 @@ function grant(state: State, car: Car, kind: PickupKind, rules: Rules): boolean 
       if (car.hp >= rules.maxHealth) return false
       car.hp = Math.min(rules.maxHealth, car.hp + rules.repairAmount)
       return true
+    case 'token':
+      car.score += 1
+      checkWin(state)
+      return true
     case 'spread':
     case 'reverse':
       car.mod = kind
@@ -920,6 +1051,446 @@ function grant(state: State, car: Car, kind: PickupKind, rules: Rules): boolean 
       car.special = kind
       return true
     }
+  }
+}
+
+// -- the other ways to win ----------------------------------------------------------------
+
+/** How near a crate is to be hitched or hit, a flag to be taken, a pad to count. */
+export const CRATE_RADIUS = 20
+const CRATE_GRAB = 64
+/** The tow line: from the car's tail to the first crate, and crate to crate. */
+export const ROPE = 62
+/** A line pulled past this many ropes' length by a snag breaks. */
+const SNAG = 2.4
+/** The ring round each side's base where crates are delivered and flags captured. */
+export const BASE_RADIUS = 140
+const FLAG_REACH = 62
+/** How near a towed crate may come to the middle of the car towing it. */
+const KEEP_OFF_CAR = 62
+const CRATE_TOP_SPEED = 1400
+/** A car is on a pad when its middle is this near the pad's. */
+export const PAD_RADIUS = 90
+/** And it is parked when slower than this. */
+export const PARK_SPEED = 170
+
+/** What a car's load leaves of its speed: each crate on the line, or the flag. */
+function loadPace(state: State, car: Car): number {
+  if (state.mode === 'haul') {
+    let pace = 1
+    for (let i = 0; i < car.towing; i += 1) pace *= state.rules.towSlow
+    return pace
+  }
+  if (state.mode === 'flag' && carriedFlag(state, car.seat)) return state.rules.flagSlow
+  return 1
+}
+
+// Collect.
+
+/** A wrecked car spills its share of tokens round where it died, for anyone to take. */
+function spillTokens(state: State, car: Car): void {
+  const share = state.rules.collectDrop / 100
+  if (car.score <= 0 || share <= 0) return
+  const count = Math.max(1, Math.floor(car.score * share))
+  car.score -= count
+  const { world } = state
+  for (let i = 0; i < count; i += 1) {
+    const angle = nextRandom(state) * Math.PI * 2
+    const reach = 70 + nextRandom(state) * 150
+    let x = Math.round(car.rig.x + cos(angle) * reach)
+    let y = Math.round(car.rig.y + sin(angle) * reach)
+    if (!discClear(world, x, y, 18)) {
+      const place = placeFor(state, world.tokens, true)
+      if (!place) continue
+      x = place.x
+      y = place.y
+    }
+    addPickup(state, 'token', x, y, -1, false)
+  }
+  state.events.push({ type: 'spilled', seat: car.seat, count, x: car.rig.x, y: car.rig.y })
+}
+
+// Haul.
+
+function spawnCrate(state: State): void {
+  const place = placeFor(state, state.world.crates, nextInt(state, 10) < 2)
+  if (!place) return
+  state.crates.push({ id: state.nextId, x: place.x, y: place.y, vx: 0, vy: 0, carrier: -1, link: 0, hold: state.rules.crateHold, guardSeat: -1, guardTicks: 0 })
+  state.nextId += 1
+}
+
+/** Where a towed crate's line is tied: the car's tail, or the crate ahead of it. */
+function anchorOf(state: State, crate: Crate): { x: number; y: number } | null {
+  if (crate.link === 0) {
+    const rig = state.cars[crate.carrier]!.rig
+    return { x: rig.x - cos(rig.heading) * TAIL, y: rig.y - sin(rig.heading) * TAIL }
+  }
+  for (const other of state.crates) if (other.carrier === crate.carrier && other.link === crate.link - 1) return other
+  return null
+}
+
+const crateFits = (world: ArenaWorld, x: number, y: number) => discClear(world, x, y, CRATE_RADIUS)
+
+/**
+ * One tick of a crate, by where it ends up: it coasts on what it had, the
+ * line pulls it back to a rope's length from its anchor, it is kept clear of
+ * the car and the crate ahead, rock stops it on one axis or both, and its
+ * speed is then whatever that move came to. So a towed crate trails, swings
+ * wide on a turn, and drags to a stop when the car does; a loose one slides
+ * to a halt.
+ */
+function stepCrate(state: State, crate: Crate, anchor: { x: number; y: number } | null): void {
+  const { world } = state
+  const x0 = crate.x
+  const y0 = crate.y
+  let x = x0 + crate.vx * DT
+  let y = y0 + crate.vy * DT
+  if (anchor) {
+    const dx = x - anchor.x
+    const dy = y - anchor.y
+    const d = hypot(dx, dy)
+    if (d > ROPE) {
+      x = anchor.x + (dx * ROPE) / d
+      y = anchor.y + (dy * ROPE) / d
+    }
+    // Never through what it is tied to: the car's body, or the crate ahead.
+    const rig = state.cars[crate.carrier]!.rig
+    const from = crate.link === 0 ? rig : anchor
+    const gap = crate.link === 0 ? KEEP_OFF_CAR : CRATE_RADIUS * 2
+    const ox = x - from.x
+    const oy = y - from.y
+    const o = hypot(ox, oy)
+    if (o < gap) {
+      const nx = o > 1e-6 ? ox / o : -cos(rig.heading)
+      const ny = o > 1e-6 ? oy / o : -sin(rig.heading)
+      x = from.x + nx * gap
+      y = from.y + ny * gap
+    }
+  }
+  if (!crateFits(world, x, y)) {
+    if (crateFits(world, x, y0)) y = y0
+    else if (crateFits(world, x0, y)) x = x0
+    else {
+      x = x0
+      y = y0
+    }
+  }
+  // Dragged over the ground: what it carries on fades fast. A crate pushed
+  // clear of the car in one go is not thrown by it.
+  const damp = anchor ? 0.94 : 0.9
+  crate.vx = ((x - x0) / DT) * damp
+  crate.vy = ((y - y0) / DT) * damp
+  const speed = hypot(crate.vx, crate.vy)
+  if (speed > CRATE_TOP_SPEED) {
+    crate.vx *= CRATE_TOP_SPEED / speed
+    crate.vy *= CRATE_TOP_SPEED / speed
+  }
+  crate.x = x
+  crate.y = y
+  if (anchor && hypot(x - anchor.x, y - anchor.y) > ROPE * SNAG) cutLine(state, crate.carrier, crate.link)
+}
+
+/** Cut a car's line at a link: that crate and every one behind it come loose. */
+function cutLine(state: State, seat: number, from: number): void {
+  let first: Crate | null = null
+  for (const crate of state.crates) {
+    if (crate.carrier !== seat || crate.link < from) continue
+    if (!first || crate.link < first.link) first = crate
+    crate.carrier = -1
+    crate.link = 0
+    crate.hold = state.rules.crateHold
+    crate.guardSeat = seat
+    crate.guardTicks = TPS
+  }
+  const car = state.cars[seat]
+  if (car) car.towing = Math.min(car.towing, from)
+  if (first) state.events.push({ type: 'loose', seat, x: first.x, y: first.y })
+}
+
+/** A bullet meeting a crate: it stops there, and wears down the line of a crate someone else is towing. */
+function shootCrate(state: State, bullet: Bullet): boolean {
+  const reach = CRATE_RADIUS + 4
+  for (const crate of state.crates) {
+    // Your own crates let your bullets through: a reverse gun fires over them.
+    if (crate.carrier === bullet.owner) continue
+    const dx = bullet.x - crate.x
+    const dy = bullet.y - crate.y
+    if (dx * dx + dy * dy >= reach * reach) continue
+    if (crate.carrier >= 0) {
+      crate.hold -= state.rules.gunDamage
+      if (crate.hold <= 0) cutLine(state, crate.carrier, crate.link)
+    } else {
+      crate.vx += bullet.vx * 0.04
+      crate.vy += bullet.vy * 0.04
+    }
+    state.events.push({ type: 'hit', seat: -1, by: bullet.owner, x: bullet.x, y: bullet.y, damage: 0 })
+    return true
+  }
+  return false
+}
+
+function runCrates(state: State): void {
+  const { rules, world } = state
+  // Driving over a loose crate hitches it, at the front of the line.
+  for (const crate of state.crates) {
+    if (crate.guardTicks > 0) {
+      crate.guardTicks -= 1
+      if (crate.guardTicks === 0) crate.guardSeat = -1
+    }
+    if (crate.carrier >= 0) continue
+    for (const car of state.cars) {
+      if (!car.alive || car.towing >= rules.maxTow || crate.guardSeat === car.seat) continue
+      const dx = crate.x - car.rig.x
+      const dy = crate.y - car.rig.y
+      if (dx * dx + dy * dy >= CRATE_GRAB * CRATE_GRAB) continue
+      for (const other of state.crates) if (other.carrier === car.seat) other.link += 1
+      crate.carrier = car.seat
+      crate.link = 0
+      crate.hold = rules.crateHold
+      car.towing += 1
+      state.events.push({ type: 'hitched', seat: car.seat, x: crate.x, y: crate.y })
+      break
+    }
+  }
+  // Towed crates move link by link, so each follows where the one ahead now is.
+  for (let link = 0; link < rules.maxTow; link += 1) {
+    for (const crate of state.crates) {
+      if (crate.carrier < 0 || crate.link !== link) continue
+      stepCrate(state, crate, anchorOf(state, crate))
+    }
+  }
+  for (const crate of state.crates) if (crate.carrier < 0 && (crate.vx !== 0 || crate.vy !== 0)) stepCrate(state, crate, null)
+
+  // A towed crate inside its car's base is delivered; the line closes up behind it.
+  for (let i = 0; i < state.crates.length; ) {
+    const crate = state.crates[i]!
+    const base = crate.carrier >= 0 ? world.bases[crate.carrier] : undefined
+    if (!base || hypot(crate.x - base.x, crate.y - base.y) >= BASE_RADIUS) {
+      i += 1
+      continue
+    }
+    state.crates.splice(i, 1)
+    const car = state.cars[crate.carrier]!
+    for (const other of state.crates) if (other.carrier === car.seat && other.link > crate.link) other.link -= 1
+    car.towing -= 1
+    car.score += 1
+    state.events.push({ type: 'delivered', seat: car.seat, x: crate.x, y: crate.y })
+    checkWin(state)
+  }
+}
+
+// Capture the flag.
+
+export function carriedFlag(state: State, seat: number): Flag | undefined {
+  return state.flags.find((flag) => flag.carrier === seat)
+}
+
+function sendHome(state: State, flag: Flag): void {
+  const base = state.world.bases[flag.seat]!
+  flag.x = base.x
+  flag.y = base.y
+  flag.home = true
+  flag.carrier = -1
+  flag.returnTicks = 0
+}
+
+function dropFlag(state: State, car: Car): void {
+  const flag = carriedFlag(state, car.seat)
+  if (!flag) return
+  car.carryDamage = 0
+  flag.carrier = -1
+  flag.x = car.rig.x
+  flag.y = car.rig.y
+  flag.guardSeat = car.seat
+  flag.guardTicks = TPS
+  // Down a pit or against rock nobody could reach it: it goes straight home.
+  if (!discClear(state.world, flag.x, flag.y, 10)) {
+    sendHome(state, flag)
+    state.events.push({ type: 'flag', seat: -1, flag: flag.seat, action: 'returned', x: flag.x, y: flag.y })
+    return
+  }
+  flag.returnTicks = Math.round(state.rules.flagReturn * TPS)
+  state.events.push({ type: 'flag', seat: car.seat, flag: flag.seat, action: 'dropped', x: flag.x, y: flag.y })
+}
+
+function runFlags(state: State): void {
+  const { world } = state
+  for (const flag of state.flags) {
+    if (flag.guardTicks > 0) {
+      flag.guardTicks -= 1
+      if (flag.guardTicks === 0) flag.guardSeat = -1
+    }
+    if (flag.carrier >= 0) {
+      const car = state.cars[flag.carrier]!
+      flag.x = car.rig.x
+      flag.y = car.rig.y
+      // Home with their flag, while your own is home too: a capture.
+      const own = state.flags[car.seat]
+      const base = world.bases[car.seat]!
+      if (own && own.home && hypot(car.rig.x - base.x, car.rig.y - base.y) < BASE_RADIUS) {
+        car.score += 1
+        car.carryDamage = 0
+        sendHome(state, flag)
+        state.events.push({ type: 'flag', seat: car.seat, flag: flag.seat, action: 'captured', x: car.rig.x, y: car.rig.y })
+        checkWin(state)
+      }
+      continue
+    }
+    if (!flag.home) {
+      flag.returnTicks -= 1
+      if (flag.returnTicks <= 0) {
+        sendHome(state, flag)
+        state.events.push({ type: 'flag', seat: -1, flag: flag.seat, action: 'returned', x: flag.x, y: flag.y })
+        continue
+      }
+    }
+    for (const car of state.cars) {
+      if (!car.alive || hypot(car.rig.x - flag.x, car.rig.y - flag.y) >= FLAG_REACH) continue
+      if (car.seat === flag.seat) {
+        // Your own flag, dropped: touching it sends it home.
+        if (flag.home) continue
+        sendHome(state, flag)
+        state.events.push({ type: 'flag', seat: car.seat, flag: flag.seat, action: 'returned', x: car.rig.x, y: car.rig.y })
+        break
+      }
+      if (flag.guardSeat === car.seat || carriedFlag(state, car.seat)) continue
+      flag.carrier = car.seat
+      flag.home = false
+      car.carryDamage = 0
+      state.events.push({ type: 'flag', seat: car.seat, flag: flag.seat, action: 'taken', x: flag.x, y: flag.y })
+      break
+    }
+  }
+}
+
+// Control the bases.
+
+function runPads(state: State): void {
+  const need = Math.max(1, Math.round(state.rules.captureSeconds * TPS))
+  state.pads.forEach((pad, index) => {
+    let on = -1
+    let count = 0
+    for (const car of state.cars) {
+      if (!car.alive) continue
+      if (hypot(car.rig.x - pad.x, car.rig.y - pad.y) >= PAD_RADIUS) continue
+      if (hypot(car.rig.vx, car.rig.vy) >= PARK_SPEED) continue
+      on = car.seat
+      count += 1
+    }
+    if (count === 1 && pad.owner !== on) {
+      if (pad.by !== on) {
+        pad.by = on
+        pad.progress = 0
+      }
+      pad.progress += 1
+      if (pad.progress >= need) {
+        pad.progress = 0
+        // The other car's pad goes grey first; a grey one becomes yours.
+        if (pad.owner >= 0) {
+          pad.owner = -1
+          state.events.push({ type: 'pad', seat: on, pad: index, action: 'grey', x: pad.x, y: pad.y })
+        } else {
+          pad.owner = on
+          state.events.push({ type: 'pad', seat: on, pad: index, action: 'taken', x: pad.x, y: pad.y })
+        }
+      }
+    } else if (count === 0 || (count === 1 && pad.owner === on)) {
+      // Nobody taking it: what was done drains away. Two cars on it: it holds.
+      pad.progress = Math.max(0, pad.progress - 2)
+      if (pad.progress === 0) pad.by = -1
+    }
+  })
+  for (const pad of state.pads) {
+    if (pad.owner < 0) continue
+    const car = state.cars[pad.owner]!
+    car.scoreTicks += 1
+    if (car.scoreTicks >= TPS) {
+      car.scoreTicks -= TPS
+      car.score += 1
+      checkWin(state)
+    }
+  }
+}
+
+// Where to go.
+
+export interface Objective {
+  x: number
+  y: number
+  /** Stop there, rather than drive through. */
+  park: boolean
+  what: 'token' | 'crate' | 'home' | 'flag' | 'pad' | 'car'
+}
+
+/**
+ * Where a car should be heading to score in this mode, or null when the
+ * mode has nothing to go to (a deathmatch, or every pad already held). The
+ * computer driver steers by it, and each player's view points at it.
+ */
+export function objectiveFor(state: State, seat: number): Objective | null {
+  const car = state.cars[seat]
+  const foe = state.cars[1 - seat]
+  if (!car) return null
+  const { x, y } = car.rig
+  const far = (px: number, py: number) => hypot(px - x, py - y)
+  const home = state.world.bases[seat]!
+  switch (state.mode) {
+    case 'collect': {
+      let best: Objective | null = null
+      let bestD = Infinity
+      for (const pickup of state.pickups) {
+        if (pickup.kind !== 'token') continue
+        const d = far(pickup.x, pickup.y)
+        if (d < bestD) {
+          bestD = d
+          best = { x: pickup.x, y: pickup.y, park: false, what: 'token' }
+        }
+      }
+      return best
+    }
+    case 'haul': {
+      if (car.towing >= state.rules.maxTow) return { x: home.x, y: home.y, park: false, what: 'home' }
+      let crate: Crate | null = null
+      let crateD = Infinity
+      for (const c of state.crates) {
+        if (c.carrier >= 0 || c.guardSeat === seat) continue
+        const d = far(c.x, c.y)
+        if (d < crateD) {
+          crateD = d
+          crate = c
+        }
+      }
+      if (car.towing > 0 && (!crate || crateD > 900)) return { x: home.x, y: home.y, park: false, what: 'home' }
+      if (crate) return { x: crate.x, y: crate.y, park: false, what: 'crate' }
+      if (foe && foe.alive && foe.towing > 0) return { x: foe.rig.x, y: foe.rig.y, park: false, what: 'car' }
+      return null
+    }
+    case 'flag': {
+      const mine = state.flags[seat]
+      const theirs = state.flags[1 - seat]
+      if (!mine || !theirs) return null
+      if (theirs.carrier === seat) return { x: home.x, y: home.y, park: false, what: 'home' }
+      if (mine.carrier >= 0 && foe) return { x: foe.rig.x, y: foe.rig.y, park: false, what: 'car' }
+      if (!mine.home) return { x: mine.x, y: mine.y, park: false, what: 'flag' }
+      if (theirs.carrier < 0) return { x: theirs.x, y: theirs.y, park: false, what: 'flag' }
+      return null
+    }
+    case 'bases': {
+      let best: Objective | null = null
+      let bestD = Infinity
+      for (const pad of state.pads) {
+        if (pad.owner === seat) continue
+        // A pad already part-taken is worth finishing.
+        const d = far(pad.x, pad.y) * (pad.by === seat ? 0.5 : 1)
+        if (d < bestD) {
+          bestD = d
+          best = { x: pad.x, y: pad.y, park: true, what: 'pad' }
+        }
+      }
+      return best
+    }
+    default:
+      return null
   }
 }
 
@@ -940,6 +1511,9 @@ function wreck(state: State, car: Car, cause: 'weapon' | 'pit'): void {
   state.events.push({ type: 'boom', x: car.rig.x, y: car.rig.y, size: 'car' })
   state.events.push({ type: 'killed', seat: car.seat, by, cause })
   car.lastHitBy = -1
+  if (state.mode === 'collect') spillTokens(state, car)
+  if (state.mode === 'haul' && car.towing > 0) cutLine(state, car.seat, 0)
+  if (state.mode === 'flag') dropFlag(state, car)
   if (killer) checkWin(state)
 }
 
@@ -972,19 +1546,29 @@ function respawnCar(state: State, car: Car): void {
   car.nitroTicks = 0
   car.gunCooldown = 0
   car.spinGuard = 0
+  car.carryDamage = 0
   state.events.push({ type: 'respawn', seat: car.seat })
+}
+
+/** What wins this match: kills in a deathmatch, the mode's score otherwise. */
+export function scoreOf(state: State, car: Car): number {
+  return state.mode === 'deathmatch' ? car.kills : car.score
 }
 
 function leader(state: State): number {
   const [a, b] = state.cars
-  if (!a || !b || a.kills === b.kills) return -1
-  return a.kills > b.kills ? a.seat : b.seat
+  if (!a || !b) return -1
+  const sa = scoreOf(state, a)
+  const sb = scoreOf(state, b)
+  if (sa === sb) return -1
+  return sa > sb ? a.seat : b.seat
 }
 
 function checkWin(state: State): void {
   if (state.over) return
+  const target = modeInfo(state.mode).target(state.rules)
   for (const car of state.cars) {
-    if (car.kills >= state.rules.killsToWin) return finish(state, car.seat)
+    if (scoreOf(state, car) >= target) return finish(state, car.seat)
   }
   if (state.overtime) {
     const ahead = leader(state)
@@ -1052,6 +1636,11 @@ export function snapshot(state: State): Snap {
     bombs: state.bombs,
     slicks: state.slicks,
     pickups: state.pickups,
+    tokenTimer: state.tokenTimer,
+    crateTimer: state.crateTimer,
+    crates: state.crates,
+    flags: state.flags,
+    pads: state.pads,
   })
 }
 
@@ -1084,6 +1673,26 @@ export function fingerprint(state: State): number {
     h = mixInt(h, car.kills)
     h = mixInt(h, car.alive ? 1 : 0)
     h = mixInt(h, car.charges)
+    h = mixInt(h, car.score)
+    h = mixInt(h, car.scoreTicks)
+    h = mixInt(h, car.towing)
+  }
+  for (const crate of state.crates) {
+    h = mixFloat(h, crate.x)
+    h = mixFloat(h, crate.y)
+    h = mixInt(h, crate.carrier)
+    h = mixInt(h, crate.link)
+  }
+  for (const flag of state.flags) {
+    h = mixFloat(h, flag.x)
+    h = mixFloat(h, flag.y)
+    h = mixInt(h, flag.carrier)
+    h = mixInt(h, flag.home ? 1 : 0)
+  }
+  for (const pad of state.pads) {
+    h = mixInt(h, pad.owner)
+    h = mixInt(h, pad.by)
+    h = mixInt(h, pad.progress)
   }
   return h >>> 0
 }

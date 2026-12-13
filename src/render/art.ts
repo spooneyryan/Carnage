@@ -139,6 +139,7 @@ export const PICKUP_LABELS: Record<PickupKind, string> = {
   bomb: 'Bomb',
   missile: 'Missile',
   nitro: 'Nitro',
+  token: 'Token',
 }
 
 const GLOW: Record<PickupKind, string> = {
@@ -150,6 +151,7 @@ const GLOW: Record<PickupKind, string> = {
   bomb: '#ff8c3c',
   missile: '#ff8c3c',
   nitro: '#4cc8ff',
+  token: '#ffcf3c',
 }
 
 /** A pickup's icon at the origin, about 40 across. */
@@ -297,5 +299,143 @@ export function drawPickupIcon(ctx: CanvasRenderingContext2D, kind: PickupKind):
       ctx.fill()
       break
     }
+    case 'token': {
+      // A gold coin with a star struck in it.
+      ctx.fillStyle = '#e9b52c'
+      ctx.beginPath()
+      ctx.arc(0, 0, 12, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.strokeStyle = '#fff0b0'
+      ctx.lineWidth = 2
+      ctx.beginPath()
+      ctx.arc(0, 0, 9, 0, Math.PI * 2)
+      ctx.stroke()
+      ctx.fillStyle = '#8a5a08'
+      ctx.beginPath()
+      for (let i = 0; i < 10; i += 1) {
+        const r = i % 2 === 0 ? 7 : 3
+        const a = -Math.PI / 2 + (i * Math.PI) / 5
+        if (i === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r)
+        else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r)
+      }
+      ctx.closePath()
+      ctx.fill()
+      break
+    }
   }
+}
+
+// -- the other ways to win ----------------------------------------------------------
+
+/** A wooden crate at the origin, 40 across, edged in its carrier's colour when towed. */
+export function drawCrate(ctx: CanvasRenderingContext2D, carrier: number): void {
+  ctx.fillStyle = 'rgba(0,0,0,0.35)'
+  ctx.fillRect(-18, -15, 40, 40)
+  ctx.fillStyle = '#a5743f'
+  ctx.fillRect(-20, -20, 40, 40)
+  ctx.strokeStyle = '#5e3c17'
+  ctx.lineWidth = 3
+  ctx.strokeRect(-18.5, -18.5, 37, 37)
+  ctx.beginPath()
+  ctx.moveTo(-18, -18)
+  ctx.lineTo(18, 18)
+  ctx.moveTo(18, -18)
+  ctx.lineTo(-18, 18)
+  ctx.stroke()
+  if (carrier >= 0) {
+    ctx.strokeStyle = LIVERIES[carrier % 2]!
+    ctx.lineWidth = 3
+    ctx.strokeRect(-22, -22, 44, 44)
+  }
+}
+
+/** A flag on its pole, the pole's foot at the origin, the cloth waving with time. */
+export function drawFlag(ctx: CanvasRenderingContext2D, seat: number, time: number, scale = 1): void {
+  ctx.save()
+  ctx.scale(scale, scale)
+  ctx.fillStyle = 'rgba(0,0,0,0.35)'
+  ctx.beginPath()
+  ctx.ellipse(4, 2, 10, 4, 0, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.strokeStyle = '#e8e2d6'
+  ctx.lineWidth = 3
+  ctx.beginPath()
+  ctx.moveTo(0, 0)
+  ctx.lineTo(0, -58)
+  ctx.stroke()
+  ctx.fillStyle = LIVERIES[seat % 2]!
+  ctx.strokeStyle = LIVERY_DARK[seat % 2]!
+  ctx.lineWidth = 2
+  ctx.beginPath()
+  ctx.moveTo(0, -58)
+  for (let i = 0; i <= 8; i += 1) ctx.lineTo(i * 4.5, -58 + Math.sin(time * 6 + i * 0.7) * 3 * (i / 8))
+  for (let i = 8; i >= 0; i -= 1) ctx.lineTo(i * 4.5, -34 + Math.sin(time * 6 + i * 0.7) * 3 * (i / 8))
+  ctx.closePath()
+  ctx.fill()
+  ctx.stroke()
+  ctx.restore()
+}
+
+/** A side's base: a ring on the ground in its colour, `radius` across. */
+export function drawBase(ctx: CanvasRenderingContext2D, seat: number, radius: number, time: number, label: string): void {
+  const colour = LIVERIES[seat % 2]!
+  ctx.save()
+  ctx.globalAlpha = 0.16
+  ctx.fillStyle = colour
+  ctx.beginPath()
+  ctx.arc(0, 0, radius, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.globalAlpha = 0.85
+  ctx.strokeStyle = colour
+  ctx.lineWidth = 5
+  ctx.setLineDash([18, 12])
+  ctx.lineDashOffset = -time * 20
+  ctx.beginPath()
+  ctx.arc(0, 0, radius, 0, Math.PI * 2)
+  ctx.stroke()
+  ctx.setLineDash([])
+  ctx.globalAlpha = 0.8
+  ctx.font = '800 22px Bahnschrift, "Arial Narrow", sans-serif'
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.fillStyle = colour
+  ctx.fillText(label, 0, radius - 26)
+  ctx.restore()
+}
+
+/** A control pad: grey or its holder's colour, with an arc for how far someone is through taking it. */
+export function drawPad(ctx: CanvasRenderingContext2D, owner: number, by: number, share: number, radius: number, time: number): void {
+  const colour = owner >= 0 ? LIVERIES[owner % 2]! : '#9c968c'
+  ctx.save()
+  ctx.globalAlpha = owner >= 0 ? 0.35 : 0.22
+  ctx.fillStyle = colour
+  ctx.beginPath()
+  ctx.arc(0, 0, radius, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.globalAlpha = 1
+  ctx.lineWidth = 6
+  ctx.strokeStyle = colour
+  ctx.beginPath()
+  ctx.arc(0, 0, radius - 3, 0, Math.PI * 2)
+  ctx.stroke()
+  // A plate in the middle, so it reads as a thing to park on.
+  ctx.fillStyle = 'rgba(20,18,16,0.7)'
+  ctx.beginPath()
+  ctx.arc(0, 0, radius * 0.42, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.fillStyle = colour
+  ctx.globalAlpha = 0.6 + 0.4 * Math.sin(time * 3)
+  ctx.beginPath()
+  ctx.arc(0, 0, radius * 0.18, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.globalAlpha = 1
+  if (by >= 0 && share > 0) {
+    ctx.strokeStyle = LIVERIES[by % 2]!
+    ctx.lineWidth = 10
+    ctx.lineCap = 'butt'
+    ctx.beginPath()
+    ctx.arc(0, 0, radius + 9, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, share))
+    ctx.stroke()
+  }
+  ctx.restore()
 }

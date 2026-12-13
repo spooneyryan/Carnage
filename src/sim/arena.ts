@@ -4,7 +4,9 @@
 // ground (dirt, grass, tarmac, sand, ice, mud, oil, a pit) or something solid
 // (rock, concrete), plus the places things appear: two starting spots, the
 // spots weapons and gas cans spawn on, and shrines — the rich spots worth
-// fighting your way down a narrow path for.
+// fighting your way down a narrow path for. The other ways to win have spots
+// of their own: tokens, crates, each side's base, and control pads. An arena
+// without them still plays every mode (`buildArena` finds stand-ins).
 //
 // The ground is read by GameBase's racing rig, not by anything of ours: the
 // grid becomes a racing track whose surface patches are runs of tiles, so
@@ -65,8 +67,10 @@ const BY_CHAR = new Map(GROUND.map((kind, index) => [kind.char, index]))
 export const PIT = BY_CHAR.get('p')!
 export const groundIndex = (char: string): number => BY_CHAR.get(char) ?? 0
 
-export type SpotKind = 'power' | 'gas' | 'shrine'
-export const SPOT_KINDS: readonly SpotKind[] = ['power', 'gas', 'shrine']
+export type SpotKind = 'power' | 'gas' | 'shrine' | 'token' | 'crate' | 'base1' | 'base2' | 'pad'
+export const SPOT_KINDS: readonly SpotKind[] = ['power', 'gas', 'shrine', 'token', 'crate', 'base1', 'base2', 'pad']
+/** Kinds an arena has at most one of: placing another moves it. */
+export const SINGLE_SPOTS: readonly SpotKind[] = ['base1', 'base2']
 
 export interface Spot {
   kind: SpotKind
@@ -181,10 +185,15 @@ export function normalizeArena(input: unknown): ArenaDoc {
     spawns.push({ x: Math.round(first ? width * 0.15 : width * 0.85), y: Math.round(height / 2), angle: first ? 0 : 180 })
   }
 
+  const seen = new Set<SpotKind>()
   const spots = (Array.isArray(raw.spots) ? raw.spots : []).slice(0, 200).flatMap((value): Spot[] => {
     const spot = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
     const kind = SPOT_KINDS.includes(spot.kind as SpotKind) ? (spot.kind as SpotKind) : null
     if (!kind) return []
+    if (SINGLE_SPOTS.includes(kind)) {
+      if (seen.has(kind)) return []
+      seen.add(kind)
+    }
     return [{ kind, x: Math.round(clamp(spot.x, TILE / 2, width - TILE / 2, width / 2)), y: Math.round(clamp(spot.y, TILE / 2, height - TILE / 2, height / 2)) }]
   })
 
@@ -238,6 +247,14 @@ export interface ArenaWorld {
   power: Spot[]
   gas: Spot[]
   shrines: Spot[]
+  /** Where tokens appear in a collecting match. */
+  tokens: Spot[]
+  /** Where crates appear in a hauling match. */
+  crates: Spot[]
+  /** Each side's base: where crates are hauled to, and where a flag stands. */
+  bases: [Spot, Spot]
+  /** The control pads of a bases match. */
+  pads: Spot[]
   /** How many rectangles the ground came to, and how many the track could keep. */
   patches: number
   dropped: number
@@ -331,9 +348,54 @@ export function buildArena(input: unknown): ArenaWorld {
     power: doc.spots.filter((spot) => spot.kind === 'power'),
     gas: doc.spots.filter((spot) => spot.kind === 'gas'),
     shrines: doc.spots.filter((spot) => spot.kind === 'shrine'),
+    ...modeSpots(doc, width, height),
     patches: rects.length,
     dropped: rects.length - kept.length,
   }
+}
+
+/**
+ * The spots the other ways to win use, from the arena where it has them and
+ * stand-ins where it does not, so an arena made before the modes, or made
+ * for deathmatch alone, plays every mode:
+ *
+ *   tokens  the weapon and gas spots
+ *   crates  the shrines, then the weapon spots nearest the middle
+ *   bases   each car's starting spot
+ *   pads    the shrines, then the weapon spots nearest the middle: three,
+ *           or one if there are fewer, so one side is always ahead; the
+ *           middle of the arena if there are none at all
+ *
+ * Derived the same way on both machines from the same document.
+ */
+export function modeSpots(doc: ArenaDoc, width: number, height: number): Pick<ArenaWorld, 'tokens' | 'crates' | 'bases' | 'pads'> {
+  const of = (kind: SpotKind) => doc.spots.filter((spot) => spot.kind === kind)
+  const shrines = of('shrine')
+  const power = of('power')
+  const cx = width / 2
+  const cy = height / 2
+  const central = power
+    .map((spot, index) => ({ spot, index, d: (spot.x - cx) * (spot.x - cx) + (spot.y - cy) * (spot.y - cy) }))
+    .sort((a, b) => a.d - b.d || a.index - b.index)
+    .map((entry) => entry.spot)
+  const tokens = of('token')
+  const crates = of('crate')
+  const pads = of('pad')
+  const startBase = (seat: number): Spot => {
+    const spawn = doc.spawns[seat] ?? doc.spawns[0]!
+    return { kind: seat === 0 ? 'base1' : 'base2', x: spawn.x, y: spawn.y }
+  }
+  return {
+    tokens: tokens.length > 0 ? tokens : [...power, ...of('gas')],
+    crates: crates.length > 0 ? crates : [...shrines, ...central].slice(0, 4),
+    bases: [of('base1')[0] ?? startBase(0), of('base2')[0] ?? startBase(1)],
+    pads: pads.length > 0 ? pads : standInPads([...shrines, ...central], cx, cy),
+  }
+}
+
+function standInPads(candidates: Spot[], cx: number, cy: number): Spot[] {
+  if (candidates.length === 0) return [{ kind: 'pad', x: Math.round(cx), y: Math.round(cy) }]
+  return candidates.slice(0, candidates.length >= 3 ? 3 : 1)
 }
 
 /** The tile index under a point, or -1 off the arena. */

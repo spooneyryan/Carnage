@@ -21,6 +21,8 @@ export const DEFAULT_SOUNDS: Record<SoundSlot, [string, number]> = {
   empty: ['Buzzer', 2],
   crash: ['Hit', 10],
   count: ['Blip', 1],
+  score: ['Powerup', 7],
+  grab: ['Jump', 9],
 }
 
 export const SOUND_LABELS: Record<SoundSlot, string> = {
@@ -38,6 +40,8 @@ export const SOUND_LABELS: Record<SoundSlot, string> = {
   empty: 'Out of gas',
   crash: 'Cars collide',
   count: 'Countdown',
+  score: 'Scored',
+  grab: 'Flag or crate taken',
 }
 
 export function defaultSound(slot: SoundSlot): SfxDefinition {

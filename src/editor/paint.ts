@@ -3,7 +3,7 @@
 // mirror puts their twins, and what is wrong with an arena before anyone
 // drives on it. Nothing here touches the DOM.
 
-import { GROUND, PIT, TILE, buildArena, decodeGround, groundIndex, MAX_PATCHES, type ArenaDoc } from '../sim/index.js'
+import { BASE_RADIUS, GROUND, PIT, TILE, buildArena, decodeGround, groundIndex, MAX_PATCHES, type ArenaDoc, type SpotKind } from '../sim/index.js'
 
 export type Mirror = 'none' | 'x' | 'y' | 'both' | 'point'
 
@@ -198,7 +198,16 @@ export interface Problem {
   y?: number
 }
 
-const SPOT_NAMES = { power: 'weapon spot', gas: 'gas spot', shrine: 'shrine' } as const
+const SPOT_NAMES: Record<SpotKind, string> = {
+  power: 'weapon spot',
+  gas: 'gas spot',
+  shrine: 'shrine',
+  token: 'token spot',
+  crate: 'crate spot',
+  base1: 'red base',
+  base2: 'blue base',
+  pad: 'control pad',
+}
 
 /** What is wrong with an arena, worst first. An empty list means it is ready. */
 export function arenaProblems(doc: ArenaDoc): Problem[] {
@@ -243,7 +252,27 @@ export function arenaProblems(doc: ArenaDoc): Problem[] {
   if (count('gas') === 0) out.push({ level: 'warning', text: 'No gas spots: cans still turn up, anywhere at all' })
   if (count('power') === 0) out.push({ level: 'warning', text: 'No weapon spots: weapons still turn up, anywhere at all' })
 
+  // The other ways to win. An arena without their spots still plays them
+  // (the game finds stand-ins), so only spots that are there are judged.
+  const pads = count('pad')
+  if (pads > 0 && pads % 2 === 0) out.push({ level: 'warning', text: `${pads} control pads: an even number can leave the two cars level for good. An odd number always has someone ahead.` })
   const world = buildArena(doc)
+  const [red, blue] = world.bases
+  if (count('base1') + count('base2') > 0 && red && blue) {
+    if (Math.hypot(red.x - blue.x, red.y - blue.y) < BASE_RADIUS * 2) {
+      out.push({ level: 'warning', text: 'The two bases overlap: a crate or a flag could count for both', x: blue.x, y: blue.y })
+    }
+    const near = (base: { x: number; y: number }, seat: number) => {
+      const spawn = doc.spawns[seat]!
+      return Math.hypot(base.x - spawn.x, base.y - spawn.y)
+    }
+    const [a, b] = [near(red, 0), near(blue, 1)]
+    if (Math.abs(a - b) > Math.max(400, 0.35 * Math.max(a, b))) {
+      out.push({ level: 'warning', text: `Uneven bases: red's is ${Math.round(a / TILE)} tiles from car 1's start, blue's ${Math.round(b / TILE)} from car 2's`, x: a > b ? red.x : blue.x, y: a > b ? red.y : blue.y })
+    }
+  }
+
+
   if (world.dropped > 0) {
     out.push({
       level: 'warning',

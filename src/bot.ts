@@ -8,7 +8,8 @@
 
 import { PIT, TILE, tileAt, type ArenaWorld } from './sim/arena.js'
 import { pack, type Input } from './sim/input.js'
-import type { Car, State } from './sim/sim.js'
+import { distanceField, routeMap, waypoint } from './route.js'
+import { PAD_RADIUS, objectiveFor, type Car, type State } from './sim/sim.js'
 
 export interface Bot {
   input(state: State): Input
@@ -40,6 +41,11 @@ export function createBot(seat: number, skill = 1): Bot {
   let stuck = 0
   let backing = 0
   let wander = 0
+  // The route to the current goal: a distance map from its tile, redone
+  // when the goal moves to another tile, at most every few ticks.
+  let fieldKey = -1
+  let fieldTick = -1000
+  let field: Float64Array | null = null
 
   return {
     input(state) {
@@ -66,9 +72,27 @@ export function createBot(seat: number, skill = 1): Bot {
         return best
       }
       let goal: { x: number; y: number } | null = null
-      if (me.fuel < 35) goal = nearest(['gas'], Infinity)
+      // The arena is big and a dry tank is the end of a car: refuel early.
+      if (me.fuel < 50) goal = nearest(['gas'], Infinity)
       if (!goal && me.hp < rules.maxHealth * 0.4) goal = nearest(['repair'], 2500)
       const foeD = foe && foe.alive ? Math.hypot(foe.rig.x - rig.x, foe.rig.y - rig.y) : Infinity
+      // The mode's goal, unless the other car is close enough to fight
+      // first. A car on its way home with a load keeps going.
+      const objective = objectiveFor(state, seat)
+      let parking = false
+      // Coming in to park: the speed it wants falls with the distance left.
+      let easeTo = Infinity
+      if (!goal && objective) {
+        const left = Math.hypot(objective.x - rig.x, objective.y - rig.y)
+        const onIt = objective.park && left < PAD_RADIUS
+        const fight = foeD < 420 && !onIt && objective.what !== 'home' && objective.what !== 'car'
+        if (!fight) {
+          goal = objective.what === 'car' && foe ? foe.rig : objective
+          // Anywhere on the pad counts: brake the moment it is under the car.
+          parking = objective.park && left < PAD_RADIUS * 0.8
+          if (objective.park) easeTo = 40 + left * 0.5
+        }
+      }
       if (!goal && me.special === 'none' && foeD > 700) goal = nearest(['oil', 'bomb', 'missile', 'nitro', 'spread', 'reverse'], 1600)
       if (!goal && foe && foe.alive) goal = foe.rig
       if (!goal) goal = nearest(['gas', 'repair', 'spread', 'reverse', 'oil', 'bomb', 'missile', 'nitro'], Infinity)
@@ -78,9 +102,21 @@ export function createBot(seat: number, skill = 1): Bot {
       }
 
       let want = Math.atan2(goal.y - rig.y, goal.x - rig.x)
-      // Look ahead and lean away from rock and pits.
+      // Round the rock, not into it: steer at a point a few tiles along the route.
+      const map = routeMap(world)
+      const key = Math.floor(goal.y / TILE) * map.cols + Math.floor(goal.x / TILE)
+      if (key !== fieldKey && state.tick - fieldTick >= 12) {
+        field = distanceField(map, Math.floor(goal.x / TILE), Math.floor(goal.y / TILE))
+        fieldKey = key
+        fieldTick = state.tick
+      }
+      const near = Math.hypot(goal.x - rig.x, goal.y - rig.y) < TILE * 3
+      const way = field && !near ? waypoint(map, field, rig.x, rig.y, 4) : null
+      if (way) want = Math.atan2(way.y - rig.y, way.x - rig.x)
+      // Look ahead and lean away from rock and pits: all of the steering
+      // with no route, and a last word close to a wall with one.
       const ahead = clearance(world, me, rig.heading, 220)
-      if (ahead < 220) {
+      if (ahead < (way ? 100 : 220)) {
         const left = clearance(world, me, rig.heading - 0.6, 220)
         const right = clearance(world, me, rig.heading + 0.6, 220)
         want = rig.heading + (right >= left ? 0.9 : -0.9)
@@ -115,6 +151,13 @@ export function createBot(seat: number, skill = 1): Bot {
       // A press is an edge: let go every other tick so the next one counts.
       if (special && state.tick % 2 === 0) special = false
 
+      if (parking) {
+        // On the pad: stop and stay. Braking a stopped car would reverse it.
+        return pack({ left: false, right: false, gas: false, brake: speed > 50, fire, special, handbrake: false })
+      }
+      if (speed > easeTo) {
+        return pack({ left: steerLeft, right: steerRight, gas: false, brake: !reversing && speed > easeTo + 60, fire, special, handbrake: false })
+      }
       return pack({
         left: steerLeft,
         right: steerRight,
