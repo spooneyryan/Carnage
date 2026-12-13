@@ -54,6 +54,8 @@ export interface Renderer {
   handleEvents(events: readonly GameEvent[], state: State, views: readonly View[]): void
   draw(ctx: CanvasRenderingContext2D, state: State, alpha: number, views: readonly View[], dt: number, options: RenderOptions): void
   useWorkshop(workshop: Workshop): void
+  /** Car art from the other machine, by seat, over the workshop's; a hole keeps the workshop's. */
+  useOnlineArt(art: readonly (SpriteAsset | null | undefined)[]): void
   /** In-match looking round, per seat's view; forgotten when the next match starts. */
   zoomView(seat: number, steps: number): void
   resetView(seat: number): void
@@ -102,6 +104,7 @@ export function createRenderer(): Renderer {
   const wheels = new Map<number, { x: number; y: number }[]>()
   let workshop: Workshop | null = null
   let carSprites: [SpriteAsset | null, SpriteAsset | null] = [null, null]
+  let onlineArt: readonly (SpriteAsset | null | undefined)[] = []
   let time = 0
 
   const pose = (car: Car): Pose => ({ x: car.rig.x, y: car.rig.y, heading: car.rig.heading })
@@ -565,7 +568,7 @@ export function createRenderer(): Renderer {
             nitro: car.nitroTicks > 0,
             shield: car.shield > 0,
             brake: car.throttle === 0 && Math.hypot(car.rig.vx, car.rig.vy) > 40,
-            sprite: carSprites[car.seat % 2] ?? null,
+            sprite: onlineArt[car.seat] !== undefined ? onlineArt[car.seat]! : (carSprites[car.seat % 2] ?? null),
             time: t,
           })
           ctx.restore()
@@ -643,6 +646,10 @@ export function createRenderer(): Renderer {
       carSprites = next.cars
       sounds.use(next)
       effects.use(next)
+    },
+
+    useOnlineArt(art) {
+      onlineArt = art
     },
   }
 }

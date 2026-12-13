@@ -195,12 +195,15 @@ either built-in arena. Unsaved work survives a closed tab.
 - **Cars.** Art for car 1 and car 2, drawn nose to the right, in GameBase's
   sprite editors: pixel art, or a full-resolution picture (start by painting
   over the built-in buggy), or import a png, jpg, gif or webp.
-- **Pickups.** An icon for each of the eight.
-- **Sounds.** Every one of the fourteen sounds, in GameBase's sound designer.
+- **Pickups.** An icon for each pickup.
+- **Sounds.** Every sound in the game, in GameBase's sound designer.
 - **Explosions.** The four explosions, in GameBase's explosion designer.
 
-All of it is kept in this browser and is yours alone: online, the other
-player sees the cars from their own workshop. **Download all** and
+All of it is kept in this browser. Online, the one thing that travels is the
+host's car 1: it goes with the match, so the player who joins sees the red
+car as the host drew it (art over 200 KB is left out, with a warning, and
+they see the buggy). Everything else, the blue car included, each player
+sees from their own workshop. **Download all** and
 **Import** move a workshop between browsers.
 
 ## Play online

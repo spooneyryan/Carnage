@@ -16,11 +16,7 @@ Items 1 to 4 are built: see "Built".
 
 ## Online
 
-5. **Car art over the network.** The workshop's cars are local: the other
-   player sees their own. The host's car art could travel in the payload
-   (`src/sim/setup.ts`), with a size limit, so each player sees the other's
-   car as its owner drew it.
-
+Item 5 is built: see "Built".
 ## Making things
 
 7. **A terrain preview in the editor.** The editor draws each tile in a flat
@@ -37,6 +33,13 @@ Items 9 to 13 are built: see "Built".
 ## Built
 
 Moved out of the list above when they were done.
+
+- **5, car art over the network** (2026-12-13). The host's car 1 rides in the
+  payload as `art`, so the joiner sees the red car as the host drew it
+  (`src/net/carArt.ts`, `renderer.useOnlineArt`). One way only: a join
+  carries nothing but the code, so the blue car on the host's screen is still
+  the host's own car 2. Sending the joiner's art back needs a message the
+  relay does not have yet.
 
 - **2, more weapons** (2026-12-13; RULES_VERSION 5). Four pickups, each a
   `PickupKind`, a line in the pickup tables, an icon, a sound slot (flame,

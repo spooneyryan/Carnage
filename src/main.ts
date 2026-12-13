@@ -36,7 +36,7 @@ import {
   type MatchSetup,
   type State,
 } from './sim/index.js'
-import { ACTIONS, ACTION_LABELS, arenaChoices, loadBindings, loadRules, loadWorkshop, preferences, readTestArena, type KeySet } from './store.js'
+import { ACTIONS, ACTION_LABELS, arenaChoices, loadBindings, loadRules, loadWorkshop, preferences, readTestArena, type KeySet, type Workshop } from './store.js'
 import { buildControlsTab, buildDisplayTab, buildRulesTab } from './ui/settings.js'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => {
@@ -63,6 +63,8 @@ let paused = false
 let muted = false
 let overAt = -1
 let session: OnlineSession | null = null
+/** The workshop as saved: the host sends its car 1 with an online match. */
+let workshop: Workshop | null = null
 let lastSetup: MatchSetup | null = null
 /** An arena sent from the editor to try out (`?test`), or null for a normal visit. */
 const testArena = new URLSearchParams(location.search).has('test') ? readTestArena() : null
@@ -237,6 +239,7 @@ function ensureSession(): OnlineSession {
     renderer,
     localInput: () => localHands?.read() ?? 0,
     name: () => preferences.get('name'),
+    carArt: () => workshop?.cars[0] ?? null,
     views: () => views,
     on: {
       status: (text, kind) => {
@@ -313,7 +316,8 @@ function takeName(): string {
 $('host-go').addEventListener('click', () => {
   const name = takeName()
   const s = ensureSession()
-  s.host({ name, setup: chosenSetup(), private: $<HTMLInputElement>('host-private').checked })
+  const { artLeftOut } = s.host({ name, setup: chosenSetup(), private: $<HTMLInputElement>('host-private').checked })
+  if (artLeftOut) toast('Your car art is too big to send: the other player will see the buggy.', 4500)
   const poll = window.setInterval(() => {
     if (!session) return window.clearInterval(poll)
     const code = session.coop.hostedCode
@@ -689,7 +693,10 @@ function showResults(current: State): void {
 // -- start ----------------------------------------------------------------------------------
 
 fillArenas()
-void loadWorkshop().then((workshop) => renderer.useWorkshop(workshop))
+void loadWorkshop().then((loaded) => {
+  workshop = loaded
+  renderer.useWorkshop(loaded)
+})
 if (testArena) {
   // Sent here by the arena editor's Test drive: straight into a match on it.
   $('quit').textContent = 'Back to the editor'

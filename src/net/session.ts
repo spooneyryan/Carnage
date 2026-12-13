@@ -16,7 +16,9 @@
 
 import { createCoop, createSettledEvents, type CoopLobby, type CoopSession, type DesyncReport } from '@ccllc/coop'
 import { coopUrl, mintSeed } from '@ccllc/coop/determinism'
+import type { SpriteAsset } from '@ccllc/arcade/sprite'
 import type { Renderer, View } from '../render/renderer.js'
+import { artReceived, artToSend } from './carArt.js'
 import {
   RULES_VERSION,
   TPS,
@@ -57,6 +59,8 @@ export interface SessionOptions {
   localInput(): Input
   /** This player's name, spelled into the first ticks of each match (see sim/input.ts). */
   name(): string
+  /** The host's own car art (car 1), sent to the joiner with the match; null for the buggy. */
+  carArt(): SpriteAsset | null
   views(seat: number): View[]
   on: SessionEvents
 }
@@ -69,7 +73,8 @@ export interface OnlineSession {
   readonly running: boolean
   readonly alpha: number
   readonly paused: boolean
-  host(options: { name: string; setup: MatchSetup; private: boolean }): void
+  /** Hosts a match; says whether the car art had to be left out for its size. */
+  host(options: { name: string; setup: MatchSetup; private: boolean }): { artLeftOut: boolean }
   list(): void
   join(id: string): void
   joinByCode(code: string): void
@@ -109,6 +114,8 @@ export function createSession(options: SessionOptions): OnlineSession {
         sim = buildMatch(ctx.seed, setup)
         heard.clear()
         renderer.reset(sim)
+        // The joiner draws the host's car as the host drew it; the host has nothing of the joiner's.
+        renderer.useOnlineArt(seat === 1 ? [artReceived(ctx.payload)] : [])
         const opening = drainEvents(sim)
         heard.file(-1, opening)
         inMatch = true
@@ -137,6 +144,7 @@ export function createSession(options: SessionOptions): OnlineSession {
       },
       ended: (reason) => {
         inMatch = false
+        renderer.useOnlineArt([])
         heard.clear()
         on.ended(reason)
       },
@@ -162,7 +170,9 @@ export function createSession(options: SessionOptions): OnlineSession {
     get alpha() { return coop.alpha },
     get paused() { return coop.paused },
     host({ name, setup: chosen, private: isPrivate }) {
-      coop.host({ name, levelName: describeSetup(chosen), payload: chosen, seed: mintSeed(), private: isPrivate })
+      const { art, tooBig } = artToSend(options.carArt())
+      coop.host({ name, levelName: describeSetup(chosen), payload: art ? { ...chosen, art } : chosen, seed: mintSeed(), private: isPrivate })
+      return { artLeftOut: tooBig }
     },
     list: () => coop.list(),
     join: (id) => coop.join(id),
