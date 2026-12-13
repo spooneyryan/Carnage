@@ -25,9 +25,6 @@ what one player sees or hears stays outside the simulation and needs no bump.
 3. **Engine sound.** A continuous engine note that follows each car's speed
    and throttle. GameBase's sfx module plays one-shots; this would need a
    looping voice.
-4. **Zoom and pan in a match.** The camera is fixed to the zoom chosen under
-   Display. A key or the wheel to pull back for a look round, as Burrow Brawl
-   has.
 
 ## Online
 
@@ -35,8 +32,6 @@ what one player sees or hears stays outside the simulation and needs no bump.
    player sees their own. The host's car art could travel in the payload
    (`src/sim/setup.ts`), with a size limit, so each player sees the other's
    car as its owner drew it.
-6. **Player names in the match.** Names are asked for when hosting, but the
-   HUD and results say "You" and "They". They could travel with the setup.
 
 ## Making things
 
@@ -54,6 +49,21 @@ Items 9 to 13 are built: see "Built".
 ## Built
 
 Moved out of the list above when they were done.
+
+- **4, zoom and pan in a match** (2026-12-13). − and = or the wheel zoom a
+  view (0.4× to 2.5× the Display zoom), 0 puts it back, Tab held shows the
+  whole arena, a drag pans and the view drifts back to the car 1.5 s after
+  letting go. All presentation, through GameBase's view camera; keys bound to
+  driving win.
+- **6, player names in the match** (2026-12-13). The relay carries only the
+  host's name, and only in the lobby, so names could not simply travel with
+  the setup: each player spells their own into the input bits above the
+  controls, one letter a tick for the first twelve ticks of the countdown,
+  and the simulation writes them onto the cars (RULES_VERSION 4). The other
+  driver's name shows over their car, in the score line, on the results and
+  when they leave. Both the Host and Join screens ask for it. A GameBase
+  change letting `join` carry a name would make this simpler, if GameBase
+  ever offers one.
 
 - **9 to 13, the ways to win** (2026-12-13). A mode (`src/sim/modes.ts`)
   travels in `MatchSetup`; RULES_VERSION went to 2. Each mode has its own

@@ -21,10 +21,12 @@ import {
   RULES_VERSION,
   TPS,
   buildMatch,
+  cleanName,
   describeSetup,
   drainEvents,
   fingerprint,
   isFinished,
+  nameBits,
   normalizeSetup,
   restore,
   snapshot,
@@ -53,6 +55,8 @@ export interface SessionEvents {
 export interface SessionOptions {
   renderer: Renderer
   localInput(): Input
+  /** This player's name, spelled into the first ticks of each match (see sim/input.ts). */
+  name(): string
   views(seat: number): View[]
   on: SessionEvents
 }
@@ -98,7 +102,7 @@ export function createSession(options: SessionOptions): OnlineSession {
     token: `carnage-r${RULES_VERSION}`,
     tps: TPS,
     hooks: {
-      localInput: () => options.localInput(),
+      localInput: (tick) => options.localInput() + nameBits(cleanName(options.name()), tick),
       start: (ctx) => {
         seat = ctx.seat
         setup = normalizeSetup(ctx.payload)

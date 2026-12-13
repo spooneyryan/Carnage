@@ -9,7 +9,7 @@
 // the pairing token: two builds that disagree about the rules refuse to pair
 // rather than desync.
 
-export const RULES_VERSION = 3
+export const RULES_VERSION = 4
 
 export interface RuleSpec {
   key: keyof Rules

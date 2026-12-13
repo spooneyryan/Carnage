@@ -13,7 +13,7 @@ function carnageHud(seat: number): HudDefinition {
     fields: [
       { id: 'armour', kind: 'bar', label: 'Armour', showLabel: true, slot: 'top-left', full: 100, low: 30, readout: 'none' },
       { id: 'fuel', kind: 'bar', label: 'Fuel', showLabel: true, slot: 'top-left', full: 100, low: LOW_FUEL, readout: 'percent' },
-      { id: 'score', kind: 'text', label: 'Score', showLabel: false, slot: 'top-right', size: 'medium', maxLength: 30 },
+      { id: 'score', kind: 'text', label: 'Score', showLabel: false, slot: 'top-right', size: 'medium', maxLength: 48 },
       { id: 'clock', kind: 'time', label: 'Time', showLabel: false, slot: 'top-center', format: 'm:ss' },
       { id: 'gun', kind: 'text', label: 'Gun', showLabel: true, slot: 'bottom-left', maxLength: 30 },
       { id: 'special', kind: 'text', label: 'Special', showLabel: true, slot: 'bottom-left', maxLength: 30 },
@@ -83,7 +83,8 @@ function goalLine(state: State, seat: number): string {
 }
 
 export interface ViewHud {
-  update(state: State, seat: number, note: string): void
+  /** `foeName`: what to call the other driver in the score, or empty for the plain score. */
+  update(state: State, seat: number, note: string, foeName?: string): void
   place(x: number, y: number, w: number, h: number): void
   destroy(): void
 }
@@ -101,7 +102,7 @@ export function createViewHud(parent: HTMLElement, seat: number): ViewHud {
       box.style.width = `${w}px`
       box.style.height = `${h}px`
     },
-    update(state, seat, note) {
+    update(state, seat, note, foeName = '') {
       const tank = state.cars[seat]
       // When this car first went low, so the big warning shows only for a moment.
       if (tank && tank.fuel > LOW_FUEL) lowSince[seat] = -1
@@ -126,7 +127,9 @@ export function createViewHud(parent: HTMLElement, seat: number): ViewHud {
       view.update({
         armour: { value: Math.max(0, car.hp), max: state.rules.maxHealth },
         fuel: { value: car.fuel, max: 100 },
-        score: `${info.unit} ${scoreOf(state, car)} – ${scoreOf(state, foe)} · to ${info.target(state.rules)}`,
+        score: foeName
+          ? `${info.unit} · You ${scoreOf(state, car)} – ${scoreOf(state, foe)} ${foeName} · to ${info.target(state.rules)}`
+          : `${info.unit} ${scoreOf(state, car)} – ${scoreOf(state, foe)} · to ${info.target(state.rules)}`,
         goal: fuelLine(car) ?? goalLine(state, seat),
         clock: state.clock >= 0 ? state.clock / TPS : null,
         gun,

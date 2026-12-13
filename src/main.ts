@@ -28,6 +28,7 @@ import {
   normalizeMode,
   scoreOf,
   buildMatch,
+  cleanName,
   drainEvents,
   normalizeSetup,
   step,
@@ -235,6 +236,7 @@ function ensureSession(): OnlineSession {
   session = createSession({
     renderer,
     localInput: () => localHands?.read() ?? 0,
+    name: () => preferences.get('name'),
     views: () => views,
     on: {
       status: (text, kind) => {
@@ -255,7 +257,8 @@ function ensureSession(): OnlineSession {
       },
       ended: (reason) => {
         if (mode !== 'online') return
-        const text = reason === 'peer-gone' ? 'The other player has gone.' : reason === 'no-connection' ? 'Lost the connection to the server.' : ''
+        const who = (state && session && state.cars[1 - session.seat]?.name) || 'The other player'
+        const text = reason === 'peer-gone' ? `${who} has gone.` : reason === 'no-connection' ? 'Lost the connection to the server.' : ''
         quitToMenu()
         if (text) toast(text, 4000)
       },
@@ -294,15 +297,21 @@ function openLobby(kind: 'host' | 'join'): void {
   $('join-pane').hidden = kind !== 'join'
   $('host-code').hidden = true
   lobbyStatus.textContent = ''
-  $<HTMLInputElement>('host-name').value = preferences.get('name')
+  $<HTMLInputElement>('online-name').value = preferences.get('name')
   const setup = chosenSetup()
   $('host-arena').textContent = `${modeInfo(setup.mode).name} on ${setup.arena.name}. The other player plays by your rules (Settings, Rules).`
   if (kind === 'join') ensureSession().list()
 }
 
-$('host-go').addEventListener('click', () => {
-  const name = $<HTMLInputElement>('host-name').value.trim() || 'Driver'
+/** The name in the lobby's field, cleaned as a match will carry it, and kept for next time. */
+function takeName(): string {
+  const name = cleanName($<HTMLInputElement>('online-name').value) || 'Driver'
   preferences.set('name', name)
+  return name
+}
+
+$('host-go').addEventListener('click', () => {
+  const name = takeName()
   const s = ensureSession()
   s.host({ name, setup: chosenSetup(), private: $<HTMLInputElement>('host-private').checked })
   const poll = window.setInterval(() => {
@@ -319,7 +328,9 @@ $('host-go').addEventListener('click', () => {
 $('join-refresh').addEventListener('click', () => ensureSession().list())
 $('join-code-go').addEventListener('click', () => {
   const code = $<HTMLInputElement>('join-code').value.trim().toUpperCase()
-  if (code.length === 4) ensureSession().joinByCode(code)
+  if (code.length !== 4) return
+  takeName()
+  ensureSession().joinByCode(code)
 })
 
 function showLobbies(list: readonly CoopLobby[], others: number): void {
@@ -339,7 +350,10 @@ function showLobbies(list: readonly CoopLobby[], others: number): void {
     button.type = 'button'
     button.className = 'primary small'
     button.textContent = 'Join'
-    button.addEventListener('click', () => ensureSession().join(lobby.id))
+    button.addEventListener('click', () => {
+      takeName()
+      ensureSession().join(lobby.id)
+    })
     li.append(label, button)
     ul.append(li)
   }
@@ -496,6 +510,82 @@ window.addEventListener('keydown', (event) => {
   }
 })
 
+// -- looking round -------------------------------------------------------------------------
+//
+// In a match: - and = (or the wheel) zoom a view out and in, 0 puts it back,
+// Tab held pulls every view back to the whole arena, and a drag pans a view
+// away from its car, which drifts back a moment after letting go. Keys a
+// player has bound to driving are left alone.
+
+let overviewHeld = false
+const inMatch = (): boolean => mode !== 'attract' && state !== null && SCREENS.every((id) => $(id).hidden)
+const SCREENS = ['menu', 'lobby', 'settings', 'help', 'pause', 'results'] as const
+
+function boundToDriving(code: string): boolean {
+  const bindings = loadBindings()
+  return (['solo', 'left', 'right'] as KeySet[]).some((set) => ACTIONS.some((action) => bindings[set][action].includes(code)))
+}
+
+/** The view under a point on the canvas, or the first. */
+function viewAt(x: number, y: number): View | undefined {
+  return views.find((v) => x >= v.x && x < v.x + v.w && y >= v.y && y < v.y + v.h) ?? views[0]
+}
+
+window.addEventListener('keydown', (event) => {
+  if (!inMatch() || (event.target as HTMLElement)?.closest?.('input, select, textarea')) return
+  if (boundToDriving(event.code)) return
+  const zoom = event.code === 'Minus' || event.code === 'NumpadSubtract' ? -1 : event.code === 'Equal' || event.code === 'NumpadAdd' ? 1 : 0
+  if (zoom !== 0) {
+    event.preventDefault()
+    for (const view of views) renderer.zoomView(view.seat, zoom)
+  } else if (event.code === 'Digit0') {
+    for (const view of views) renderer.resetView(view.seat)
+  } else if (event.code === 'Tab') {
+    event.preventDefault()
+    overviewHeld = true
+  }
+})
+window.addEventListener('keyup', (event) => {
+  if (event.code === 'Tab') overviewHeld = false
+})
+window.addEventListener('blur', () => {
+  overviewHeld = false
+})
+
+canvas.addEventListener('wheel', (event) => {
+  if (!inMatch()) return
+  event.preventDefault()
+  const view = viewAt(event.offsetX, event.offsetY)
+  if (view) renderer.zoomView(view.seat, event.deltaY < 0 ? 1 : -1)
+}, { passive: false })
+
+let dragging: { seat: number; x: number; y: number; id: number } | null = null
+canvas.addEventListener('pointerdown', (event) => {
+  if (!inMatch() || event.button !== 0) return
+  const view = viewAt(event.offsetX, event.offsetY)
+  if (!view) return
+  dragging = { seat: view.seat, x: event.clientX, y: event.clientY, id: event.pointerId }
+  try {
+    canvas.setPointerCapture(event.pointerId)
+  } catch {
+    // A pointer the browser no longer tracks: the drag still works while it stays over the canvas.
+  }
+  renderer.holdView(view.seat, true)
+})
+canvas.addEventListener('pointermove', (event) => {
+  if (!dragging || event.pointerId !== dragging.id) return
+  renderer.panView(dragging.seat, event.clientX - dragging.x, event.clientY - dragging.y)
+  dragging.x = event.clientX
+  dragging.y = event.clientY
+})
+const endDrag = (event: PointerEvent): void => {
+  if (!dragging || event.pointerId !== dragging.id) return
+  renderer.holdView(dragging.seat, false)
+  dragging = null
+}
+canvas.addEventListener('pointerup', endDrag)
+canvas.addEventListener('pointercancel', endDrag)
+
 // -- the loop ------------------------------------------------------------------------------
 
 let frames = 0
@@ -535,8 +625,12 @@ createLoop({
       shake: preferences.get('shake'),
       minimap: preferences.get('minimap') && mode !== 'attract',
       volume: muted || mode === 'attract' ? 0 : preferences.get('volume'),
+      overview: overviewHeld && mode !== 'attract',
     })
-    for (let i = 0; i < huds.length; i += 1) huds[i]!.update(current, views[i]?.seat ?? i, '')
+    for (let i = 0; i < huds.length; i += 1) {
+      const seat = views[i]?.seat ?? i
+      huds[i]!.update(current, seat, '', mode === 'online' ? current.cars[1 - seat]?.name ?? '' : '')
+    }
 
     if (current.over && mode !== 'attract') {
       if (overAt < 0) overAt = performance.now()
@@ -564,10 +658,20 @@ createLoop({
   cancelFrame: frameCap.cancel,
 }).start()
 
+/** What each seat is called on this screen. Online, the other driver goes by the name they sent. */
+function seatNames(current: State): string[] {
+  if (mode === 'cpu') return ['You', 'The computer']
+  if (mode === 'online') {
+    const mine = session?.seat ?? 0
+    return current.cars.map((car) => (car.seat === mine ? 'You' : car.name || 'They'))
+  }
+  return ['Red', 'Blue']
+}
+
 function showResults(current: State): void {
   const [a, b] = current.cars
   if (!a || !b) return
-  const names = mode === 'cpu' ? ['You', 'The computer'] : mode === 'online' ? (session?.seat === 0 ? ['You', 'They'] : ['They', 'You']) : ['Red', 'Blue']
+  const names = seatNames(current)
   const winner = current.winner
   $('results-title').textContent = winner < 0 ? 'A draw' : `${names[winner]} ${names[winner] === 'You' || names[winner] === 'They' ? 'win' : 'wins'}!`
   $('results-title').className = winner === 0 ? 'red' : winner === 1 ? 'blue' : ''

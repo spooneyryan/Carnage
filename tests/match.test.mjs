@@ -88,3 +88,31 @@ test('a deliberately broken seat is caught', () => {
   assert.ok(match.desyncs.length > 0, 'a divergence must be reported')
   match.dispose()
 })
+
+test('both names reach both machines, through rewinds', async () => {
+  const { cleanName, nameBits } = await import('../dist/sim/index.js')
+  const names = ['Ryan', 'Zoë the Quick Ö']
+  const sims = []
+  const seat = (s) => {
+    let sim = buildMatch(0, setup)
+    sims[s] = () => sim
+    return {
+      // Gas and steering held through the countdown too, so the letters ride on busy inputs.
+      localInput: (tick) => inputFor(s, tick) + nameBits(cleanName(names[s]), tick),
+      start: (ctx) => { sim = buildMatch(ctx.seed, setup) },
+      step: (inputs) => { step(sim, inputs); drainEvents(sim) },
+      isFinished: () => false,
+      snapshot: () => snapshot(sim),
+      restore: (snap) => restore(sim, snap),
+      fingerprint: () => fingerprint(sim),
+    }
+  }
+  const match = createMatch({ seed: 7, link: { seed: 3, latencyMs: 150, jitterMs: 40, loss: 0.02 }, hooks: seat })
+  match.advance(6_000)
+  assert.ok(match.drain())
+  expectHealthy(match, { rollback: true })
+  for (const s of [0, 1]) {
+    assert.deepEqual(sims[s]().cars.map((car) => car.name), ['Ryan', 'Zoë the Quic'], `seat ${s}`)
+  }
+  match.dispose()
+})

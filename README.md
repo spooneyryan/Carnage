@@ -138,6 +138,13 @@ special, and B is the handbrake.
 | F2 | frame rate counter (remembered) |
 | F3 | network stats, online |
 | F11, or the corner button | full screen |
+| − and = (or the mouse wheel) | zoom the view out and in, during a match |
+| 0 | put the view back on the car, at the Display zoom |
+| Tab, held | see the whole arena |
+| drag the view | look round; it drifts back to the car a moment after letting go |
+
+The zoom keys and Tab give way to any key bound to driving under **Settings,
+Controls**, and the zoom lasts until the match ends.
 
 ### Settings
 
@@ -233,6 +240,12 @@ the page hosts the relay too.
 
 A **private** game stays out of the public list and gives a four-letter code
 to read out; the other player types it into **Join**.
+
+Both players type a **name** (up to twelve characters) on the Host or Join
+screen. It shows over their car, in the score and on the results for the other
+player. The relay only carries the host's name, so each game spells its own
+name into the first ticks of the countdown, a letter a tick in the input,
+and the match keeps what arrives: both machines always agree on it.
 
 ## Where it is published
 

@@ -35,7 +35,7 @@ import {
 } from '@ccllc/arcade/racing'
 import { FINGERPRINT_SEED, mixFloat, mixInt, nextInt, nextRandom, type RandomState } from '@ccllc/coop/determinism'
 import { PIT, TILE, buildArena, discClear, solidAt, tileAt, type ArenaDoc, type ArenaWorld } from './arena.js'
-import { BRAKE, FIRE, GAS, HANDBRAKE, LEFT, RIGHT, SPECIAL, held, type Input } from './input.js'
+import { BRAKE, FIRE, GAS, HANDBRAKE, LEFT, RIGHT, SPECIAL, NAME_LENGTH, held, nameCodeOf, nameCodeOk, type Input } from './input.js'
 import { modeInfo, normalizeMode, type GameMode } from './modes.js'
 import { normalizeRules, type Rules } from './rules.js'
 
@@ -73,6 +73,8 @@ export const PICKUP_KINDS: readonly PickupKind[] = ['gas', 'repair', 'spread', '
 
 export interface Car {
   seat: number
+  /** The driver's name, spelled in during the countdown (see input.ts); empty when nobody sent one. */
+  name: string
   rig: RacingCarState
   hp: number
   /** Percent of a tank. */
@@ -319,6 +321,7 @@ export function createMatch(seed: number, setup: MatchSetupLike, world?: ArenaWo
     const spawn = arena.spawns[seat % arena.spawns.length]!
     state.cars.push({
       seat,
+      name: '',
       rig: createRacingCar(spawn.x, spawn.y, (spawn.angle * Math.PI) / 180),
       hp: rules.maxHealth,
       fuel: rules.startFuel,
@@ -365,13 +368,24 @@ export function createMatch(seed: number, setup: MatchSetupLike, world?: ArenaWo
 
 // -- the step ------------------------------------------------------------------
 
+/** One letter of each name, from the bits above the controls. A gap ends the name. */
+function spellNames(state: State, inputs: readonly Input[], at: number): void {
+  for (const car of state.cars) {
+    if (car.name.length !== at) continue
+    const code = nameCodeOf(inputs[car.seat] ?? 0)
+    if (code !== 0 && nameCodeOk(code)) car.name += String.fromCharCode(code)
+  }
+}
+
 const CONTROL = { throttle: 0, brake: 0, steer: 0, handbrake: false, pace: 1 }
 
 export function step(state: State, inputs: readonly Input[]): void {
+  const at = state.tick
   state.tick += 1
   if (state.over) return
 
   if (state.countdown > 0) {
+    if (at < NAME_LENGTH) spellNames(state, inputs, at)
     state.countdown -= 1
     if (state.countdown > 0 && state.countdown % TPS === 0) state.events.push({ type: 'count', n: state.countdown / TPS })
     if (state.countdown === 0) state.events.push({ type: 'count', n: 0 })
@@ -1748,6 +1762,8 @@ export function fingerprint(state: State): number {
     h = mixInt(h, car.score)
     h = mixInt(h, car.scoreTicks)
     h = mixInt(h, car.towing)
+    h = mixInt(h, car.name.length)
+    for (let i = 0; i < car.name.length; i += 1) h = mixInt(h, car.name.charCodeAt(i))
   }
   for (const crate of state.crates) {
     h = mixFloat(h, crate.x)

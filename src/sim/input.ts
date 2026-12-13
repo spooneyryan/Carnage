@@ -45,3 +45,44 @@ export function unpack(input: Input): Controls {
     handbrake: held(input, HANDBRAKE),
   }
 }
+
+// -- names, carried in the countdown -------------------------------------------
+//
+// The relay pairs two players but carries only the host's name, in the lobby.
+// So each player spells their own name into the bits above the controls, one
+// character a tick, for the first NAME_LENGTH ticks of the countdown, when
+// nobody can drive anyway. The simulation writes what arrives onto the car,
+// which makes the names part of the match: both machines agree on them,
+// a rewind cannot garble them, and a rematch spells them again.
+
+/** The longest name a match carries. */
+export const NAME_LENGTH = 12
+const NAME_SHIFT = 8
+const NAME_MASK = 0xffff
+
+/** A name as the match will carry it: trimmed, single-spaced, at most NAME_LENGTH. */
+export function cleanName(name: string): string {
+  let out = ''
+  for (const ch of name.replace(/\s+/g, ' ').trim()) {
+    const code = ch.charCodeAt(0)
+    if (ch.length !== 1 || !nameCodeOk(code)) continue
+    out += ch
+    if (out.length >= NAME_LENGTH) break
+  }
+  return out.trim()
+}
+
+/** Characters a name may hold: printable, one UTF-16 unit, no controls. */
+export function nameCodeOk(code: number): boolean {
+  return code >= 32 && code <= NAME_MASK && !(code >= 0x7f && code <= 0x9f) && !(code >= 0xd800 && code <= 0xdfff)
+}
+
+/** The bits to add to this player's input on `tick`: the tick'th letter of the name, if any. */
+export function nameBits(name: string, tick: number): Input {
+  if (tick < 0 || tick >= NAME_LENGTH || tick >= name.length) return 0
+  const code = name.charCodeAt(tick)
+  return nameCodeOk(code) ? code * (1 << NAME_SHIFT) : 0
+}
+
+/** The letter an input carries, or 0 for none. */
+export const nameCodeOf = (input: Input): number => Math.floor(input / (1 << NAME_SHIFT)) & NAME_MASK

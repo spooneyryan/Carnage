@@ -49,8 +49,8 @@
       <section id="lobby" class="screen" hidden>
         <div class="panel">
           <h2 id="lobby-title">Online</h2>
+          <label class="field"><span>Your name</span><input id="online-name" maxlength="12" autocomplete="nickname" /></label>
           <div id="host-pane">
-            <label class="field"><span>Your name</span><input id="host-name" maxlength="24" /></label>
             <label class="check"><input id="host-private" type="checkbox" /> Private: keep it off the list and give me a code to read out</label>
             <p class="muted" id="host-arena"></p>
             <div class="row"><button type="button" id="host-go" class="primary">Open the game</button></div>
@@ -94,6 +94,7 @@
           <div id="help-pickups" class="legend"></div>
           <h3>Keys</h3>
           <div id="help-keys"></div>
+          <p class="muted">In a match: − and = (or the mouse wheel) zoom out and in, 0 puts the view back, hold Tab to see the whole arena, and drag to look round.</p>
           <p class="muted">Esc pauses · M mutes · F2 frame rate · F3 network numbers · F11 full screen. A gamepad works too: triggers drive, sticks steer, X fires, Y uses the special, B is the handbrake.</p>
           <div class="row"><button type="button" data-go="menu" class="primary">Got it</button></div>
         </div>

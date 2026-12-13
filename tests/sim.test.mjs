@@ -347,3 +347,38 @@ test('two computer drivers play a whole match without anything going wrong', () 
   }
   assert.ok(state.over || state.overtime, 'the clock ended it, or sent it to overtime')
 })
+
+test('names are spelled in during the countdown, and only then', async () => {
+  const { cleanName, nameBits, NAME_LENGTH } = await import('../dist/sim/index.js')
+  assert.equal(cleanName('  Big   Al \u0007!  '), 'Big Al !')
+  assert.equal(cleanName('A very long driver name'), 'A very long')
+  assert.equal(cleanName('😀Ann'), 'Ann')
+  const names = ['Big Al', 'Ann']
+  const spelled = (seat, tick) => scripted(seat, tick) + nameBits(names[seat], tick)
+  const state = play(5, 3 * TPS + 60, normalizeSetup({}), spelled)
+  assert.deepEqual(state.cars.map((car) => car.name), names)
+  // The same driving without letters plays out the same: the names change nothing else.
+  const plain = play(5, 3 * TPS + 60)
+  assert.deepEqual(plain.cars.map((car) => car.name), ['', ''])
+  assert.deepEqual(plain.cars.map((car) => [car.rig.x, car.rig.y, car.fuel]), state.cars.map((car) => [car.rig.x, car.rig.y, car.fuel]))
+  // A gap ends a name; letters after the countdown's first ticks are ignored.
+  const gappy = play(5, NAME_LENGTH + 5, normalizeSetup({}), (seat, tick) => (tick === 2 ? 0 : nameBits('Abcdef', tick)))
+  assert.equal(gappy.cars[0].name, 'Ab')
+  const late = play(5, 3 * TPS + 20, normalizeSetup({}), (seat, tick) => (tick >= NAME_LENGTH ? nameBits('Zed', tick - NAME_LENGTH) : 0))
+  assert.equal(late.cars[0].name, '')
+})
+
+test('names are snapshotted and fingerprinted', async () => {
+  const { nameBits } = await import('../dist/sim/index.js')
+  const state = buildMatch(9, normalizeSetup({}))
+  const snap = snapshot(state)
+  const before = fingerprint(state)
+  for (let t = 0; t < 4; t += 1) step(state, [nameBits('Kit', t), 0])
+  assert.equal(state.cars[0].name, 'Kit')
+  const named = fingerprint(state)
+  restore(state, snap)
+  assert.equal(state.cars[0].name, '')
+  assert.equal(fingerprint(state), before)
+  for (let t = 0; t < 4; t += 1) step(state, [nameBits('Kat', t), 0])
+  assert.notEqual(fingerprint(state), named)
+})

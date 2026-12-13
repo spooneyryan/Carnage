@@ -39,6 +39,8 @@ export interface RenderOptions {
   shake: boolean
   minimap: boolean
   volume: number
+  /** Held to pull every view back to the whole arena (Tab). */
+  overview: boolean
 }
 
 export interface Renderer {
@@ -49,7 +51,17 @@ export interface Renderer {
   handleEvents(events: readonly GameEvent[], state: State, views: readonly View[]): void
   draw(ctx: CanvasRenderingContext2D, state: State, alpha: number, views: readonly View[], dt: number, options: RenderOptions): void
   useWorkshop(workshop: Workshop): void
+  /** In-match looking round, per seat's view; forgotten when the next match starts. */
+  zoomView(seat: number, steps: number): void
+  resetView(seat: number): void
+  panView(seat: number, dx: number, dy: number): void
+  holdView(seat: number, holding: boolean): void
 }
+
+/** How far a player may zoom their view in a match, as a factor of the Display zoom. */
+const LOOK_MIN = 0.4
+const LOOK_MAX = 2.5
+const LOOK_STEP = 1.25
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t
 const lerpAngle = (a: number, b: number, t: number) => {
@@ -74,6 +86,8 @@ export function createRenderer(): Renderer {
   const cameras = new Map<number, ViewCamera>()
   /** Seats whose camera has been put on its car once; the first frame snaps rather than eases. */
   const placed = new Set<number>()
+  /** Each seat's view zoom from the keys and the wheel, as a factor of the Display zoom. */
+  const look = new Map<number, number>()
   /** The shake preference, as of the last frame drawn: off means no kick at all. */
   let shakeOn = true
   const wheels = new Map<number, { x: number; y: number }[]>()
@@ -87,7 +101,8 @@ export function createRenderer(): Renderer {
     let camera = cameras.get(seat)
     if (!camera) {
       // Sized for real by the first frame that draws its view.
-      camera = createViewCamera({ viewWidth: 1, viewHeight: 1, minZoom: 0.2, maxZoom: 3, zoomRate: Infinity, followPause: 0, shakeDecay: 40 })
+      // Eased zoom for looking round; after a drag the view waits a moment, then drifts back to the car.
+      camera = createViewCamera({ viewWidth: 1, viewHeight: 1, minZoom: 0.04, maxZoom: 4, zoomRate: 10, followPause: 1.5, shakeDecay: 40 })
       cameras.set(seat, camera)
     }
     return camera
@@ -165,6 +180,7 @@ export function createRenderer(): Renderer {
       }
       cameras.clear()
       placed.clear()
+      look.clear()
       wheels.clear()
       effects.clear()
     },
@@ -338,9 +354,13 @@ export function createRenderer(): Renderer {
         // its edges, or centred where the arena is the smaller.
         camera.setView(view.w, view.h)
         camera.setWorld(state.world.width, state.world.height)
-        camera.zoomTo(viewZoom(view, options.zoom))
+        const near = viewZoom(view, options.zoom) * (look.get(view.seat) ?? 1)
+        // The overview fits the whole arena in the view, and never zooms in to do it.
+        const whole = Math.min(view.w / state.world.width, view.h / state.world.height) * 0.96
+        const wanted = options.overview ? Math.min(near, whole) : near
+        camera.zoomTo(wanted)
         if (!placed.has(view.seat)) {
-          camera.snapTo(tx, ty)
+          camera.snapTo(tx, ty, wanted)
           placed.add(view.seat)
         }
         camera.update(dt, { x: tx, y: ty, rate: 5 })
@@ -370,6 +390,7 @@ export function createRenderer(): Renderer {
 
         // The arrows go over the minimap: what they point at is often off in its corner.
         if (options.minimap && terrain) drawMinimap(ctx, state, view, terrain, cx, cy, halfW, halfH)
+        drawNames(ctx, state, view, (seat) => poseAt(state, seat, alpha), cx, cy, zoom)
         drawPointer(ctx, state, view, cx, cy, zoom)
         drawGoal(ctx, objectiveFor(state, view.seat), view, cx, cy, zoom, time)
       }
@@ -549,12 +570,53 @@ export function createRenderer(): Renderer {
       }
     },
 
+    zoomView(seat, steps) {
+      const now = look.get(seat) ?? 1
+      look.set(seat, Math.max(LOOK_MIN, Math.min(LOOK_MAX, now * LOOK_STEP ** steps)))
+    },
+
+    resetView(seat) {
+      look.delete(seat)
+      cameras.get(seat)?.hold(false)
+      // Straight back onto the car, at the Display zoom.
+      placed.delete(seat)
+    },
+
+    panView(seat, dx, dy) {
+      cameras.get(seat)?.panBy(dx, dy)
+    },
+
+    holdView(seat, holding) {
+      cameras.get(seat)?.hold(holding)
+    },
+
     useWorkshop(next) {
       workshop = next
       carSprites = next.cars
       sounds.use(next)
       effects.use(next)
     },
+  }
+}
+
+/** The other driver's name over their car, online, where they have sent one. */
+function drawNames(ctx: CanvasRenderingContext2D, state: State, view: View, poseOf: (seat: number) => Pose, cx: number, cy: number, zoom: number): void {
+  for (const car of state.cars) {
+    if (car.seat === view.seat || !car.name || !car.alive) continue
+    const at = poseOf(car.seat)
+    const px = view.x + view.w / 2 + (at.x - cx) * zoom
+    const py = view.y + view.h / 2 + (at.y - cy) * zoom - Math.max(34, 56 * zoom)
+    if (px < view.x - 60 || px > view.x + view.w + 60 || py < view.y - 20 || py > view.y + view.h + 20) continue
+    ctx.save()
+    ctx.font = '700 13px Bahnschrift, system-ui, sans-serif'
+    ctx.textAlign = 'center'
+    ctx.lineJoin = 'round'
+    ctx.lineWidth = 4
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.75)'
+    ctx.strokeText(car.name, px, py)
+    ctx.fillStyle = LIVERIES[car.seat % 2]!
+    ctx.fillText(car.name, px, py)
+    ctx.restore()
   }
 }
 
