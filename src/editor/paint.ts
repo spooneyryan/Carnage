@@ -258,7 +258,12 @@ export function arenaProblems(doc: ArenaDoc): Problem[] {
   if (pads > 0 && pads % 2 === 0) out.push({ level: 'warning', text: `${pads} control pads: an even number can leave the two cars level for good. An odd number always has someone ahead.` })
   const world = buildArena(doc)
   const [red, blue] = world.bases
-  if (count('base1') + count('base2') > 0 && red && blue) {
+  // A base not placed is stood in for by a car's start, so judge them only as a pair.
+  if ((count('base1') > 0) !== (count('base2') > 0)) {
+    const has = count('base1') > 0 ? 'red' : 'blue'
+    out.push({ level: 'warning', text: `Only the ${has} base is placed: the other side's will be its car's start` })
+  }
+  if (count('base1') > 0 && count('base2') > 0 && red && blue) {
     if (Math.hypot(red.x - blue.x, red.y - blue.y) < BASE_RADIUS * 2) {
       out.push({ level: 'warning', text: 'The two bases overlap: a crate or a flag could count for both', x: blue.x, y: blue.y })
     }

@@ -29,14 +29,16 @@ file is the generated GameBase guide and still applies.
 | `src/sim/arena.ts` | the arena: `ArenaDoc` (a run-length string per row of 40-pixel tiles, starts, spots), `normalizeArena`, `buildArena` | the cars are GameBase's racing rig (`stepRacingCar`); the arena becomes a racing track whose surface patches are runs of tiles, at most `MAX_PATCHES` (1000; the rest are dropped and drive as the base ground). Solid tiles are this game's own collision (`collideSolids` in `sim.ts`). Tile characters are never digits |
 | `src/sim/arenas.ts` | the built-in arenas, painted from code | a fixed list, no randomness; `tests/editor.test.mjs` runs the editor's checks over every one |
 | `src/sim/input.ts` | the packed input: bits 0–6 | a new bit is a rules change. The special fires on the press edge, which the simulation detects itself (`specialWas`) |
-| `src/sim/setup.ts` | `MatchSetup` (arena and rules), the online payload | both machines run the payload through `normalizeSetup` and `buildMatch` |
+| `src/sim/modes.ts` | the ways to win: `GAME_MODES` (name, summary, score unit, target) | each mode's play is in `sim.ts` (`runCrates`, `runFlags`, `runPads`, token spawning, `scoreOf`, `checkWin`), its spots in `arena.ts` (`modeSpots` gives stand-ins to an arena without them), its goal for the HUD, the arrow and the computer in `objectiveFor` |
+| `src/sim/setup.ts` | `MatchSetup` (arena, mode and rules), the online payload | both machines run the payload through `normalizeSetup` and `buildMatch` |
+| `src/route.ts` | routes for the computer driver: a cost per tile, a distance field from a goal, a waypoint downhill | local, like the driver, and kept off the walls by cost, not by the driver's look-ahead |
 | `src/bot.ts` | the computer driver | local only (cpu and the attract match), never online, so it may use `Math`; it reads state and returns an input |
 | `src/render/` | canvas, terrain painter, cars, effects, sound | presentation: reads state, writes nothing back, answers events. Events reach it only once their tick is settled online. The workshop's art, sounds and bursts plug in through `renderer.useWorkshop` |
 | `src/net/session.ts` | the co-op session | the host's `MatchSetup` is the payload |
 | `src/editor/` | the arena editor page | `paint.ts` is pure (tested); `main.ts` drives a `createDocumentSession` over `arenaFormat`/`arenaLibrary`. Test drive hands the arena to the game page through `saveTestArena` and `?test=1` |
 | `src/workshop/` | the workshop page (React, GameBase studio) | cosmetic and local: it never travels online and never reaches the simulation |
 | `src/store.ts` | every key kept between visits | keys are Carnage's own (`carnage.*`); the workshop is in IndexedDB |
-| `tests/` | `npm test` | `sim.test.mjs` and `editor.test.mjs`, then `match.test.mjs` (two clients over bad links, and a deliberately broken seat that must be caught) |
+| `tests/` | `npm test` | `sim.test.mjs`, `modes.test.mjs` (every mode's rules, and bot matches replayed for determinism), `route.test.mjs` and `editor.test.mjs`, then `match.test.mjs` (two clients over bad links, and a deliberately broken seat that must be caught) |
 | `docs/future.md` | wanted, not built | ideas are asked for by number; built ones move to "Built" and the rest keep their numbers |
 
 ## Start here

@@ -42,6 +42,32 @@ drivers running behind it; pick an arena and one of:
 - **Against the computer.** You drive red.
 - **Host an online game** and **Join an online game**: see below.
 
+### Ways to win
+
+Pick a mode beside the arena. Wrecking the other car matters in all of them:
+a wrecked car drops what it carries and sits out the respawn wait. When the
+clock runs out the higher score wins, and a tie plays on to the next point.
+Every mode's numbers are under **Settings**, Rules.
+
+- **Deathmatch.** First to five kills.
+- **Collect.** Gold tokens turn up on their own spots (or, on an arena
+  without any, on the weapon and gas spots). First to ten wins. A wrecked
+  car spills half of what it holds where it died, for either car to take.
+- **Haul it home.** Drive over a crate to hitch it on a tow line, up to three
+  in a chain, each one slowing the car a little. Drag them into your own base
+  (the ring in your colour) to score; first to six. Shooting a line, or a
+  blast near it, cuts that crate and everything behind it loose.
+- **Capture the flag.** Take their flag to your base while yours is at home;
+  first to three. Carrying it slows you. Forty damage or a wreck drops it;
+  touching your own dropped flag sends it home, and it goes home on its own
+  after fifteen seconds.
+- **Control the bases.** Park on a pad for three seconds to turn it your
+  colour (the other car's goes grey first). Every pad you hold scores a
+  point a second; first to 150. Two cars on one pad hold it as it is.
+
+The HUD says what to do next, and an arrow at the edge of the screen points
+at it with how far it is.
+
 ### Driving
 
 Each car is 68 pixels long and an arena is thousands of pixels across (the
@@ -126,14 +152,19 @@ volume, camera zoom, screen shake, the minimap, a frame rate cap (60, 90 or
 **Arena editor** on the menu. Paint the ground a tile at a time (a tile is
 40 pixels) with a brush, lines, rectangles, ellipses and a fill, in any of the
 ten kinds of ground including rock, concrete and pits. Place the two cars'
-starts (drag to aim them), the weapon spots, the gas spots and the shrines.
+starts (drag to aim them), the weapon spots, the gas spots and the shrines,
+and the spots the other ways to win use: tokens, crates, the red and blue
+bases, and control pads. An arena without them still plays every mode, with
+stand-ins (tokens on the weapon and gas spots, bases at the starts, pads at
+the shrines and the middle).
 A mirror (left to right, top to bottom, four ways or turned half round) gives
 everything a twin, for a fair arena. Undo and redo; resize up to 300 by 300
 tiles.
 
 The checks down the right say what would go wrong before you drive it: a car
 starting on rock, the two cars walled off from each other, a shrine nobody
-can reach, more patches of ground than the cars can feel. Click one to see
+can reach, more patches of ground than the cars can feel, bases that overlap
+or sit unevenly far from their cars, an even number of pads. Click one to see
 where. **Test drive** drops you straight into a match on it against the
 computer, and Esc then **Back to the editor** brings you back where you were.
 

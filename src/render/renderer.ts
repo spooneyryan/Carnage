@@ -347,9 +347,10 @@ export function createRenderer(): Renderer {
         effects.drawOver(ctx)
         ctx.restore()
 
+        // The arrows go over the minimap: what they point at is often off in its corner.
+        if (options.minimap && terrain) drawMinimap(ctx, state, view, terrain, cx, cy, halfW, halfH)
         drawPointer(ctx, state, view, cx, cy, zoom)
         drawGoal(ctx, objectiveFor(state, view.seat), view, cx, cy, zoom, time)
-        if (options.minimap && terrain) drawMinimap(ctx, state, view, terrain, cx, cy, halfW, halfH)
       }
 
       function drawWorld(ctx: CanvasRenderingContext2D, state: State, alpha: number, t: number, x0: number, y0: number, x1: number, y1: number): void {
