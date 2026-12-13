@@ -9,6 +9,7 @@
 // the next one (`capture` after every step, `alpha` at draw time), so motion
 // is smooth on a display faster than sixty hertz.
 
+import { createViewCamera, type ViewCamera } from '@ccllc/arcade/render'
 import type { SpriteAsset } from '@ccllc/arcade/sprite'
 import { BASE_RADIUS, PAD_RADIUS, TILE, TPS, objectiveFor, type Car, type GameEvent, type Objective, type PickupKind, type State } from '../sim/index.js'
 import type { Workshop } from '../store.js'
@@ -31,13 +32,6 @@ interface Pose {
   x: number
   y: number
   heading: number
-}
-
-interface Camera {
-  x: number
-  y: number
-  shake: number
-  ready: boolean
 }
 
 export interface RenderOptions {
@@ -76,7 +70,12 @@ export function createRenderer(): Renderer {
   let terrainOf: unknown = null
   const prev: Pose[] = []
   const cur: Pose[] = []
-  const cameras = new Map<number, Camera>()
+  /** One camera per seat a view follows: GameBase's view camera, zoom set from the preference. */
+  const cameras = new Map<number, ViewCamera>()
+  /** Seats whose camera has been put on its car once; the first frame snaps rather than eases. */
+  const placed = new Set<number>()
+  /** The shake preference, as of the last frame drawn: off means no kick at all. */
+  let shakeOn = true
   const wheels = new Map<number, { x: number; y: number }[]>()
   let workshop: Workshop | null = null
   let carSprites: [SpriteAsset | null, SpriteAsset | null] = [null, null]
@@ -84,13 +83,19 @@ export function createRenderer(): Renderer {
 
   const pose = (car: Car): Pose => ({ x: car.rig.x, y: car.rig.y, heading: car.rig.heading })
 
-  function cameraFor(seat: number): Camera {
+  function cameraFor(seat: number): ViewCamera {
     let camera = cameras.get(seat)
     if (!camera) {
-      camera = { x: 0, y: 0, shake: 0, ready: false }
+      // Sized for real by the first frame that draws its view.
+      camera = createViewCamera({ viewWidth: 1, viewHeight: 1, minZoom: 0.2, maxZoom: 3, zoomRate: Infinity, followPause: 0, shakeDecay: 40 })
       cameras.set(seat, camera)
     }
     return camera
+  }
+
+  /** Shake the camera following `seat` by up to `amount`, when shaking is on. */
+  function kick(seat: number, amount: number): void {
+    if (shakeOn && amount > 0) cameraFor(seat).kick(amount)
   }
 
   function poseAt(state: State, seat: number, alpha: number): Pose {
@@ -116,7 +121,7 @@ export function createRenderer(): Renderer {
   }
 
   function shake(views: readonly View[], seat: number, amount: number): void {
-    for (const view of views) if (view.seat === seat) cameraFor(seat).shake = Math.max(cameraFor(seat).shake, amount)
+    for (const view of views) if (view.seat === seat) kick(seat, amount)
   }
 
   function trackWheels(state: State): void {
@@ -159,6 +164,7 @@ export function createRenderer(): Renderer {
         cur[car.seat] = pose(car)
       }
       cameras.clear()
+      placed.clear()
       wheels.clear()
       effects.clear()
     },
@@ -203,7 +209,7 @@ export function createRenderer(): Renderer {
           case 'crash':
             effects.sparks(event.x, event.y, 12)
             sounds.play('crash', loudness(views, state, event.x, event.y))
-            for (const view of views) cameraFor(view.seat).shake = Math.max(cameraFor(view.seat).shake, Math.min(14, event.speed / 60))
+            for (const view of views) kick(view.seat, Math.min(14, event.speed / 60))
             break
           case 'boom': {
             const slot = event.size === 'big' ? 'big' : event.size === 'car' ? 'car' : 'small'
@@ -217,8 +223,7 @@ export function createRenderer(): Renderer {
               const car = state.cars[view.seat]
               if (!car) continue
               const d = Math.hypot(car.rig.x - event.x, car.rig.y - event.y)
-              const camera = cameraFor(view.seat)
-              camera.shake = Math.max(camera.shake, Math.max(0, 26 * (1 - d / 900)))
+              kick(view.seat, 26 * (1 - d / 900))
             }
             break
           }
@@ -305,6 +310,7 @@ export function createRenderer(): Renderer {
 
     draw(ctx, state, alpha, views, dt, options) {
       time += dt
+      shakeOn = options.shake
       sounds.setVolume(options.volume)
       effects.advance(dt)
       trackWheels(state)
@@ -328,25 +334,21 @@ export function createRenderer(): Renderer {
         const lead = car.alive ? 0.32 : 0
         const tx = at.x + car.rig.vx * lead
         const ty = at.y + car.rig.vy * lead
-        if (!camera.ready) {
-          camera.x = tx
-          camera.y = ty
-          camera.ready = true
-        } else {
-          const ease = 1 - Math.exp(-dt * 5)
-          camera.x += (tx - camera.x) * ease
-          camera.y += (ty - camera.y) * ease
+        // The view is in CSS pixels on the canvas; the arena keeps it inside
+        // its edges, or centred where the arena is the smaller.
+        camera.setView(view.w, view.h)
+        camera.setWorld(state.world.width, state.world.height)
+        camera.zoomTo(viewZoom(view, options.zoom))
+        if (!placed.has(view.seat)) {
+          camera.snapTo(tx, ty)
+          placed.add(view.seat)
         }
-        camera.shake = Math.max(0, camera.shake - dt * 40)
-        const zoom = viewZoom(view, options.zoom)
+        camera.update(dt, { x: tx, y: ty, rate: 5 })
+        const zoom = camera.zoom
+        const cx = camera.centreX
+        const cy = camera.centreY
         const halfW = view.w / 2 / zoom
         const halfH = view.h / 2 / zoom
-        // Keep the camera inside the arena where the arena is bigger than the view.
-        const cx = state.world.width > halfW * 2 ? Math.min(Math.max(camera.x, halfW), state.world.width - halfW) : state.world.width / 2
-        const cy = state.world.height > halfH * 2 ? Math.min(Math.max(camera.y, halfH), state.world.height - halfH) : state.world.height / 2
-        const jolt = options.shake ? camera.shake : 0
-        const sx = cx + (Math.random() - 0.5) * jolt
-        const sy = cy + (Math.random() - 0.5) * jolt
 
         ctx.save()
         ctx.beginPath()
@@ -354,13 +356,12 @@ export function createRenderer(): Renderer {
         ctx.clip()
         ctx.fillStyle = '#2a2420'
         ctx.fillRect(view.x, view.y, view.w, view.h)
-        ctx.translate(view.x + view.w / 2, view.y + view.h / 2)
-        ctx.scale(zoom, zoom)
-        ctx.translate(-sx, -sy)
-        const x0 = sx - halfW - TILE
-        const y0 = sy - halfH - TILE
-        const x1 = sx + halfW + TILE
-        const y1 = sy + halfH + TILE
+        ctx.translate(view.x, view.y)
+        camera.apply(ctx)
+        const x0 = camera.left - TILE
+        const y0 = camera.top - TILE
+        const x1 = camera.right + TILE
+        const y1 = camera.bottom + TILE
         terrain?.draw(ctx, x0, y0, x1, y1, budget)
         effects.drawUnder(ctx)
         drawWorld(ctx, state, alpha, time, x0, y0, x1, y1)

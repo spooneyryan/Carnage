@@ -2,12 +2,13 @@
 //
 // An arena is thousands of pixels on a side, far too big for one canvas, so
 // it is painted in chunks of twelve tiles as the camera first sees them and
-// kept in a small cache: the same idea as GameBase's tile layer (paint what
-// changed, never repaint what did not), for a picture with shadows and soft
-// edges that cross tile boundaries. Every speck of texture comes from a hash
-// of its position, so the ground looks the same on every visit and on both
-// players' screens.
+// kept while there is room: GameBase's chunked layer, which this game is
+// where it came from. What is here is how the ground looks, for a picture
+// with shadows and soft edges that cross tile boundaries. Every speck of
+// texture comes from a hash of its position, so the ground looks the same on
+// every visit and on both players' screens.
 
+import { createChunkedLayer } from '@ccllc/arcade/render'
 import { GROUND, TILE, type ArenaWorld } from '../sim/index.js'
 
 export const CHUNK_TILES = 12
@@ -60,9 +61,6 @@ export interface Terrain {
 }
 
 export function createTerrain(world: ArenaWorld): Terrain {
-  const chunks = new Map<number, HTMLCanvasElement>()
-  const chunkCols = Math.ceil(world.cols / CHUNK_TILES)
-  const chunkRows = Math.ceil(world.rows / CHUNK_TILES)
 
   const codeAt = (col: number, row: number): number => {
     if (col < 0 || row < 0 || col >= world.cols || row >= world.rows) return CODE['#']!
@@ -188,44 +186,21 @@ export function createTerrain(world: ArenaWorld): Terrain {
     }
   }
 
-  function paintChunk(cx: number, cy: number): HTMLCanvasElement {
-    const canvas = document.createElement('canvas')
-    canvas.width = CHUNK
-    canvas.height = CHUNK
-    const ctx = canvas.getContext('2d')!
-    const c0 = cx * CHUNK_TILES
-    const r0 = cy * CHUNK_TILES
+  /** One chunk, in world coordinates: the layer has put its translation on `ctx`. */
+  function paintChunk(ctx: CanvasRenderingContext2D, x: number, y: number, size: number): void {
+    const c0 = Math.floor(x / TILE)
+    const r0 = Math.floor(y / TILE)
+    const n = Math.ceil(size / TILE)
     // Each layer reads one tile past the chunk, so shadows and edges cross seams.
-    for (let row = r0 - 1; row <= r0 + CHUNK_TILES; row += 1) {
-      for (let col = c0 - 1; col <= c0 + CHUNK_TILES; col += 1) paintGround(ctx, col, row, (col - c0) * TILE, (row - r0) * TILE)
+    const each = (paint: (ctx: CanvasRenderingContext2D, col: number, row: number, x: number, y: number) => void): void => {
+      for (let row = r0 - 1; row <= r0 + n; row += 1) {
+        for (let col = c0 - 1; col <= c0 + n; col += 1) paint(ctx, col, row, col * TILE, row * TILE)
+      }
     }
-    for (let row = r0 - 1; row <= r0 + CHUNK_TILES; row += 1) {
-      for (let col = c0 - 1; col <= c0 + CHUNK_TILES; col += 1) blendEdges(ctx, col, row, (col - c0) * TILE, (row - r0) * TILE)
-    }
-    for (let row = r0 - 1; row <= r0 + CHUNK_TILES; row += 1) {
-      for (let col = c0 - 1; col <= c0 + CHUNK_TILES; col += 1) paintShadow(ctx, col, row, (col - c0) * TILE, (row - r0) * TILE)
-    }
-    for (let row = r0 - 1; row <= r0 + CHUNK_TILES; row += 1) {
-      for (let col = c0 - 1; col <= c0 + CHUNK_TILES; col += 1) paintSolid(ctx, col, row, (col - c0) * TILE, (row - r0) * TILE)
-    }
-    return canvas
-  }
-
-  function chunk(cx: number, cy: number, budget: { paints: number } | null): HTMLCanvasElement | null {
-    const key = cy * chunkCols + cx
-    const found = chunks.get(key)
-    if (found) {
-      // Most recently used last, so the oldest is first to go.
-      chunks.delete(key)
-      chunks.set(key, found)
-      return found
-    }
-    if (budget && budget.paints <= 0) return null
-    if (budget) budget.paints -= 1
-    const painted = paintChunk(cx, cy)
-    chunks.set(key, painted)
-    while (chunks.size > MAX_CHUNKS) chunks.delete(chunks.keys().next().value!)
-    return painted
+    each(paintGround)
+    each(blendEdges)
+    each(paintShadow)
+    each(paintSolid)
   }
 
   const map = document.createElement('canvas')
@@ -239,32 +214,35 @@ export function createTerrain(world: ArenaWorld): Terrain {
     }
   }
 
+  const layer = createChunkedLayer({
+    width: world.cols * TILE,
+    height: world.rows * TILE,
+    chunkSize: CHUNK,
+    maxChunks: MAX_CHUNKS,
+    paintChunk,
+    // Not painted yet: the minimap's colours, stretched, for a frame or two.
+    placeholder(ctx, x, y) {
+      const col = x / TILE
+      const row = y / TILE
+      ctx.imageSmoothingEnabled = false
+      ctx.drawImage(map, col, row, CHUNK_TILES, CHUNK_TILES, x, y, CHUNK, CHUNK)
+      ctx.imageSmoothingEnabled = true
+    },
+    createCanvas(width, height) {
+      const canvas = document.createElement('canvas')
+      canvas.width = width
+      canvas.height = height
+      return canvas
+    },
+  })
+
   return {
     map,
     draw(ctx, x0, y0, x1, y1, budget) {
-      const cx0 = Math.max(0, Math.floor(x0 / CHUNK))
-      const cy0 = Math.max(0, Math.floor(y0 / CHUNK))
-      const cx1 = Math.min(chunkCols - 1, Math.floor(x1 / CHUNK))
-      const cy1 = Math.min(chunkRows - 1, Math.floor(y1 / CHUNK))
-      for (let cy = cy0; cy <= cy1; cy += 1) {
-        for (let cx = cx0; cx <= cx1; cx += 1) {
-          const canvas = chunk(cx, cy, budget)
-          if (canvas) ctx.drawImage(canvas, cx * CHUNK, cy * CHUNK)
-          else {
-            // Not painted yet: the minimap's colours, stretched, for a frame or two.
-            ctx.imageSmoothingEnabled = false
-            ctx.drawImage(map, cx * CHUNK_TILES, cy * CHUNK_TILES, CHUNK_TILES, CHUNK_TILES, cx * CHUNK, cy * CHUNK, CHUNK, CHUNK)
-            ctx.imageSmoothingEnabled = true
-          }
-        }
-      }
+      layer.draw(ctx, x0, y0, x1, y1, budget)
     },
     warm(x, y, radius) {
-      const cx0 = Math.max(0, Math.floor((x - radius) / CHUNK))
-      const cy0 = Math.max(0, Math.floor((y - radius) / CHUNK))
-      const cx1 = Math.min(chunkCols - 1, Math.floor((x + radius) / CHUNK))
-      const cy1 = Math.min(chunkRows - 1, Math.floor((y + radius) / CHUNK))
-      for (let cy = cy0; cy <= cy1; cy += 1) for (let cx = cx0; cx <= cx1; cx += 1) chunk(cx, cy, null)
+      layer.warm(x - radius, y - radius, x + radius, y + radius)
     },
   }
 }

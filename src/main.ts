@@ -12,10 +12,9 @@
 // four draw from its render pass.
 
 import { createLoop } from '@ccllc/arcade/core'
-import { createDisplay, createPresentation } from '@ccllc/arcade/platform'
+import { createDisplay, createFrameCap, createPresentation } from '@ccllc/arcade/platform'
 import type { CoopLobby } from '@ccllc/coop'
 import { createBot, type Bot } from './bot.js'
-import { createFrameCap } from './render/frameCap.js'
 import { createHands, keyName, type Hands } from './controls.js'
 import { createViewHud, type ViewHud } from './hud.js'
 import { PICKUP_LABELS, drawPickupIcon } from './render/art.js'
@@ -501,7 +500,7 @@ window.addEventListener('keydown', (event) => {
 
 let frames = 0
 let fpsSince = performance.now()
-const frameCap = createFrameCap(window, () => preferences.get('frameCap'))
+const frameCap = createFrameCap({ cap: () => preferences.get('frameCap') })
 
 createLoop({
   fixedStep: 1 / TPS,

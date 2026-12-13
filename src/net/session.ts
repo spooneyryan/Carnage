@@ -14,7 +14,7 @@
 // Scores and who won are read from the state, never from events, so the
 // backlog rule below can drop a bang but never a fact.
 
-import { createCoop, type CoopLobby, type CoopSession, type DesyncReport } from '@ccllc/coop'
+import { createCoop, createSettledEvents, type CoopLobby, type CoopSession, type DesyncReport } from '@ccllc/coop'
 import { coopUrl, mintSeed } from '@ccllc/coop/determinism'
 import type { Renderer, View } from '../render/renderer.js'
 import {
@@ -77,19 +77,14 @@ export interface OnlineSession {
   dispose(): void
 }
 
-/** A frame this long after the last means the tab was hidden: play only the last half second of what settled. */
-const BACKLOG_GAP_MS = 250
-const BACKLOG_TICKS = Math.round(TPS / 2)
-
 export function createSession(options: SessionOptions): OnlineSession {
   const { renderer, on } = options
   let sim: State | null = null
   let setup: MatchSetup | null = null
   let seat = 0
   let inMatch = false
-  const heard = new Map<number, GameEvent[]>()
-  const due: number[] = []
-  let lastFrame = -1
+  /** Events by tick until settled; after a hidden tab, only the last half second of them plays. */
+  const heard = createSettledEvents<GameEvent>({ tps: TPS })
 
   const live = (): State => {
     if (!sim) throw new Error('Carnage: the session stepped before a match was built.')
@@ -109,10 +104,9 @@ export function createSession(options: SessionOptions): OnlineSession {
         setup = normalizeSetup(ctx.payload)
         sim = buildMatch(ctx.seed, setup)
         heard.clear()
-        lastFrame = -1
         renderer.reset(sim)
         const opening = drainEvents(sim)
-        if (opening.length > 0) heard.set(-1, opening)
+        heard.file(-1, opening)
         inMatch = true
         on.match(seat)
       },
@@ -120,15 +114,14 @@ export function createSession(options: SessionOptions): OnlineSession {
         const state = live()
         step(state, inputs)
         renderer.capture(state)
-        const events = drainEvents(state)
-        if (events.length > 0) heard.set(state.tick - 1, events)
+        heard.file(state.tick - 1, drainEvents(state))
       },
       isFinished: () => sim !== null && isFinished(sim),
       snapshot: () => snapshot(live()),
       restore: (snap) => {
         const state = live()
         restore(state, snap as Snap)
-        for (const tick of heard.keys()) if (tick >= state.tick) heard.delete(tick)
+        heard.undo(state.tick)
       },
       fingerprint: () => fingerprint(live()),
     },
@@ -150,23 +143,10 @@ export function createSession(options: SessionOptions): OnlineSession {
   })
 
   function playSettled(now: number): void {
-    const backlog = lastFrame >= 0 && now - lastFrame > BACKLOG_GAP_MS
-    lastFrame = now
     const state = sim
-    if (!state || heard.size === 0) return
-    const settled = coop.settled
-    due.length = 0
-    for (const tick of heard.keys()) if (tick <= settled) due.push(tick)
-    if (due.length === 0) return
-    due.sort((a, b) => a - b)
-    const oldest = backlog ? settled - BACKLOG_TICKS : -Infinity
+    if (!state) return
     const views = options.views(seat)
-    for (const tick of due) {
-      const events = heard.get(tick)
-      heard.delete(tick)
-      if (!events || tick < oldest) continue
-      renderer.handleEvents(events, state, views)
-    }
+    heard.drain(coop.settled, (events) => renderer.handleEvents(events, state, views), now)
   }
 
   return {
