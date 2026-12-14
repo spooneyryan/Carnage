@@ -15,7 +15,7 @@ import { createLoop } from '@ccllc/arcade/core'
 import { createDisplay, createFrameCap, createPresentation } from '@ccllc/arcade/platform'
 import type { CoopLobby } from '@ccllc/coop'
 import { createBot, type Bot } from './bot.js'
-import { createHands, keyName, type Hands } from './controls.js'
+import { createHands, keyName, padSeats, type Hands } from './controls.js'
 import { createViewHud, type ViewHud } from './hud.js'
 import { PICKUP_LABELS, drawPickupIcon } from './render/art.js'
 import { createRenderer, type View } from './render/renderer.js'
@@ -38,6 +38,7 @@ import {
 } from './sim/index.js'
 import { ACTIONS, ACTION_LABELS, arenaChoices, loadBindings, loadRules, loadWorkshop, preferences, readTestArena, type KeySet, type Workshop } from './store.js'
 import { buildControlsTab, buildDisplayTab, buildRulesTab } from './ui/settings.js'
+import { startPadNav } from './ui/padNav.js'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => {
   const found = document.getElementById(id)
@@ -662,6 +663,29 @@ function setPaused(next: boolean): void {
   show(next ? 'pause' : null)
 }
 
+// -- gamepads ------------------------------------------------------------------------------
+//
+// Driving by pad is in src/controls.ts; the screens by pad are src/ui/padNav.ts.
+
+startPadNav({
+  screen: () => {
+    for (const id of screens) if (!$(id).hidden) return $(id)
+    return null
+  },
+  ownKeys: (screen) => screen.id === 'title' || screen.id === 'menu',
+})
+
+/** 'Xbox 360 Controller (XInput STANDARD GAMEPAD)' is an Xbox 360 Controller. */
+const padLabel = (id: string): string => id.replace(/\s*\(.*\)\s*$/, '').trim() || 'Controller'
+
+window.addEventListener('gamepadconnected', (event) => {
+  const seat = padSeats.names().indexOf(event.gamepad.id)
+  toast(seat >= 0 ? `${padLabel(event.gamepad.id)}: player ${seat + 1}` : `${padLabel(event.gamepad.id)} connected`, 2200)
+})
+window.addEventListener('gamepaddisconnected', (event) => {
+  toast(`${padLabel(event.gamepad.id)} disconnected`, 2200)
+})
+
 window.addEventListener('keydown', (event) => {
   if ((event.target as HTMLElement)?.closest?.('input, select, textarea')) return
   if (!$('title').hidden) {
@@ -674,12 +698,18 @@ window.addEventListener('keydown', (event) => {
   if (!$('menu').hidden) {
     const inPicker = (event.target as HTMLElement)?.closest?.('.picker')
     if (event.code === 'Escape') {
-      show('title')
+      // Back from a picker or a link is back to the four choices; from them, the title.
+      if ((document.activeElement as HTMLElement | null)?.closest?.('#menu') && !document.activeElement?.closest('.choice')) focusChoice(activeChoice)
+      else show('title')
       return
     }
-    if ((event.code === 'ArrowDown' || event.code === 'ArrowUp') && !inPicker) {
+    // Up and down walk the four choices; past either end the key is left
+    // alone, so a gamepad's d-pad carries on to the links below.
+    const onChoice = !inPicker && (event.target === document.body || event.target === canvas || (event.target as HTMLElement)?.closest?.('.choice'))
+    const next = activeChoice + (event.code === 'ArrowDown' ? 1 : -1)
+    if ((event.code === 'ArrowDown' || event.code === 'ArrowUp') && onChoice && next >= 0 && next < choices.length) {
       event.preventDefault()
-      focusChoice(activeChoice + (event.code === 'ArrowDown' ? 1 : -1))
+      focusChoice(next)
       return
     }
     // Enter with nothing in particular focused takes the lit choice.

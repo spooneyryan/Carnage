@@ -135,7 +135,14 @@ Ramming hurts too, both ways, in proportion to how hard you hit.
 Any of them can be changed under **Settings, Controls**. A gamepad works too:
 the right trigger (or A) drives, the left trigger brakes, the left stick or
 the d-pad steers, X or the right bumper fires, Y or the left bumper uses the
-special, and B is the handbrake.
+special, and B is the handbrake. Start pauses.
+
+The first pad picked up is player 1 (red) and the next player 2, and each
+keeps its player from match to match, through being unplugged and back. A
+message says which player a pad is when it connects.
+
+The pad works the screens as well: the d-pad or left stick moves, A presses,
+B goes back, and left and right change a slider or the ◀ ▶ pickers.
 
 | Key | Does |
 |---|---|

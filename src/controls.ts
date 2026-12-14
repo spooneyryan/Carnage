@@ -2,13 +2,19 @@
 //
 // GameBase's `createInput` does the reading, one instance per driver, each
 // with its own keys (from Settings, Controls) and its own pad: the first pad
-// drives car 1 and the second car 2 on a shared screen, and the first pad
-// drives the only car anywhere else. Analogue sticks are snapped to on/off
+// picked up drives car 1 and the next car 2 on a shared screen, and the first
+// drives the only car anywhere else. Which pad is whose is `padSeats`
+// (src/pads.ts): a seat keeps its pad across matches and through unplugging.
+// Analogue sticks are snapped to on/off
 // here, so the simulation only ever sees the bits a keyboard makes.
 
 import { createInput, type Input as Device } from '@ccllc/arcade/platform'
 import { ACTIONS, type Bindings, type KeySet } from './store.js'
 import { pack, type Input } from './sim/index.js'
+import { createPadSeats } from './pads.js'
+
+/** One for the page, so a pad stays with its player from match to match. */
+export const padSeats = createPadSeats(2)
 
 /** Standard-mapping pad buttons for each action. */
 const PAD: Record<(typeof ACTIONS)[number], { buttons?: number[]; axis?: { index: number; dir: 1 | -1 } }> = {
@@ -26,16 +32,13 @@ export interface Hands {
   destroy(): void
 }
 
-export function createHands(set: KeySet, bindings: Bindings, pad: number): Hands {
+export function createHands(set: KeySet, bindings: Bindings, seat: number): Hands {
   const actions: Record<string, { keys: string[]; pad: (typeof PAD)[keyof typeof PAD] }> = {}
   for (const action of ACTIONS) actions[action] = { keys: bindings[set][action], pad: PAD[action] }
   const device: Device = createInput({
     target: window,
     actions,
-    getGamepads: () => {
-      const pads = navigator.getGamepads ? navigator.getGamepads() : []
-      return [pads[pad] ?? null]
-    },
+    getGamepads: padSeats.forSeat(seat),
   })
   return {
     read() {

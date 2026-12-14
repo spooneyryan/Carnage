@@ -110,6 +110,8 @@ export function buildControlsTab(host: HTMLElement): void {
 
   window.addEventListener('keydown', (event) => {
     if (!capturing || host.closest('[hidden]')) return
+    // A gamepad's d-pad arrives as arrow keys; only a real key binds (the pad's B still cancels).
+    if (!event.isTrusted && event.code !== 'Escape') return
     event.preventDefault()
     event.stopPropagation()
     const { set, action, slot } = capturing
