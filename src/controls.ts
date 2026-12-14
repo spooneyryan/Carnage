@@ -3,15 +3,15 @@
 // GameBase's `createInput` does the reading, one instance per driver, each
 // with its own keys (from Settings, Controls) and its own pad: the first pad
 // picked up drives car 1 and the next car 2 on a shared screen, and the first
-// drives the only car anywhere else. Which pad is whose is `padSeats`
-// (src/pads.ts): a seat keeps its pad across matches and through unplugging.
+// drives the only car anywhere else. Which pad is whose is `padSeats`,
+// GameBase's `createPadSeats`: a seat keeps its pad across matches and through
+// unplugging.
 // Analogue sticks are snapped to on/off
 // here, so the simulation only ever sees the bits a keyboard makes.
 
-import { createInput, type Input as Device } from '@ccllc/arcade/platform'
+import { createInput, createPadSeats, type Input as Device } from '@ccllc/arcade/platform'
 import { ACTIONS, type Bindings, type KeySet } from './store.js'
 import { pack, type Input } from './sim/index.js'
-import { createPadSeats } from './pads.js'
 
 /** One for the page, so a pad stays with its player from match to match. */
 export const padSeats = createPadSeats(2)

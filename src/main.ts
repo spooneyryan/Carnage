@@ -12,7 +12,7 @@
 // four draw from its render pass.
 
 import { createLoop } from '@ccllc/arcade/core'
-import { createDisplay, createFrameCap, createPresentation } from '@ccllc/arcade/platform'
+import { createDisplay, createFrameCap, createPadNav, createPresentation } from '@ccllc/arcade/platform'
 import type { CoopLobby } from '@ccllc/coop'
 import { createBot, type Bot } from './bot.js'
 import { createHands, keyName, padSeats, type Hands } from './controls.js'
@@ -38,7 +38,6 @@ import {
 } from './sim/index.js'
 import { ACTIONS, ACTION_LABELS, arenaChoices, loadBindings, loadRules, loadWorkshop, preferences, readTestArena, type KeySet, type Workshop } from './store.js'
 import { buildControlsTab, buildDisplayTab, buildRulesTab } from './ui/settings.js'
-import { startPadNav } from './ui/padNav.js'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => {
   const found = document.getElementById(id)
@@ -665,15 +664,16 @@ function setPaused(next: boolean): void {
 
 // -- gamepads ------------------------------------------------------------------------------
 //
-// Driving by pad is in src/controls.ts; the screens by pad are src/ui/padNav.ts.
+// Driving by pad is in src/controls.ts; the screens by pad are GameBase's
+// `createPadNav`: the d-pad moves, A presses, B goes back, Start pauses.
 
-startPadNav({
+createPadNav({
   screen: () => {
     for (const id of screens) if (!$(id).hidden) return $(id)
     return null
   },
   ownKeys: (screen) => screen.id === 'title' || screen.id === 'menu',
-})
+}).start()
 
 /** 'Xbox 360 Controller (XInput STANDARD GAMEPAD)' is an Xbox 360 Controller. */
 const padLabel = (id: string): string => id.replace(/\s*\(.*\)\s*$/, '').trim() || 'Controller'
