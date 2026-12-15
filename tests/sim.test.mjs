@@ -293,6 +293,32 @@ test('rules clamp to their ranges and snap to their steps', () => {
   assert.equal(rules.carSpeed, 1)
 })
 
+test('the twinned arenas are the same turned half round, cars, bases and all', () => {
+  const twinned = ['docks', 'red-canyon', 'speedway']
+  for (const builtin of BUILTIN_ARENAS.filter((arena) => twinned.includes(arena.id))) {
+    const doc = builtin.make()
+    const { cols, rows } = doc
+    const cells = decodeGround(doc)
+    for (let i = 0; i < cells.length; i += 1) {
+      assert.equal(cells[i], cells[cells.length - 1 - i], `${doc.name}: tile ${i % cols},${Math.floor(i / cols)} has no twin`)
+    }
+    const [one, two] = doc.spawns
+    assert.deepEqual([two.x, two.y], [cols * TILE - one.x, rows * TILE - one.y], `${doc.name}: the cars start opposite`)
+    assert.equal(((two.angle - one.angle) % 360 + 360) % 360, 180, `${doc.name}: and face opposite ways`)
+    const red = doc.spots.find((s) => s.kind === 'base1')
+    const blue = doc.spots.find((s) => s.kind === 'base2')
+    assert.deepEqual([blue.x, blue.y], [cols * TILE - red.x, rows * TILE - red.y], `${doc.name}: the bases are twins`)
+    for (const kind of ['power', 'gas', 'crate', 'pad']) {
+      const spots = doc.spots.filter((s) => s.kind === kind)
+      for (const s of spots) {
+        const twin = spots.some((o) => o.x === cols * TILE - s.x && o.y === rows * TILE - s.y)
+        // The pad on the shrine sits in the middle, a tile off true centre on an even grid.
+        assert.ok(twin || (kind === 'pad' && doc.spots.some((o) => o.kind === 'shrine' && o.x === s.x && o.y === s.y)), `${doc.name}: a ${kind} at ${s.x},${s.y} has no twin`)
+      }
+    }
+  }
+})
+
 test('every shrine at the end of a narrow way can be driven to', () => {
   // A flood from the first spawn over places a car fits (two tiles square of
   // open ground). Every shrine must be reached.

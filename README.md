@@ -44,6 +44,20 @@ way to win, and the arrow keys or the pointer pick one of:
 - **Against the computer.** You drive red.
 - **Host an online game** and **Join an online game**: see below.
 
+Five arenas come with the game:
+
+- **The Quarry.** Open dirt, a car park, dunes, and a crooked way into the hill.
+- **Frozen Lake.** A sheet of ice, a ring road, and one causeway to the island.
+- **The Docks.** Tarmac quays with dock basins to fall into, a container yard,
+  and a warehouse with the shrine round the back of an inner wall.
+- **Red Canyon.** Rock mesas, dry washes, cracks in the ground, and a slot that
+  doubles back into the middle mesa.
+- **The Speedway.** A walled oval with gravel at the ends, a pit lane, and the
+  shrine in the race control tower in the infield.
+
+The last three are twins of themselves turned half round, so neither car's
+side is the better one.
+
 ### Ways to win
 
 Pick a mode beside the arena. Wrecking the other car matters in all of them:
@@ -196,7 +210,7 @@ computer, and Esc then **Back to the editor** brings you back where you were.
 the menu's arena list. **Open** lists them to open, rename, copy and delete
 (with undo). **Download** and **Import** move one between browsers as a file;
 **Copy share link** puts the whole arena in a link. Start from blank or from
-either built-in arena. Unsaved work survives a closed tab.
+any built-in arena. Unsaved work survives a closed tab.
 
 ### The workshop
 
@@ -299,7 +313,7 @@ Players on an older tab must reload after a deploy that moves
 |---|---|
 | `src/sim/` | the simulation: arena, cars, fuel, weapons, pickups, wrecks and the clock. Deterministic (no clock, no `Math.random`, no `Math.sin`), so both machines compute the same match from the same seed and inputs. The cars are GameBase's racing rig, driving on the arena turned into a racing track's ground |
 | `src/sim/rules.ts` | every setting, with its range and default; the Rules page is built from it |
-| `src/sim/arena.ts`, `src/sim/arenas.ts` | the arena format and the two built-in arenas |
+| `src/sim/arena.ts`, `src/sim/arenas.ts` | the arena format and the five built-in arenas |
 | `src/bot.ts` | the computer driver |
 | `src/render/` | everything you see and hear. Reads the simulation, never changes it |
 | `src/menu.css`, `src/art/` | the title poster and the paper menu, cut from the painting in `art/title-and-menu.webp` |

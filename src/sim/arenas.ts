@@ -9,12 +9,18 @@ import { TILE, encodeGround, groundIndex, normalizeArena, type ArenaDoc, type Sp
 
 class Painter {
   readonly cells: Uint8Array
-  constructor(readonly cols: number, readonly rows: number, base: string) {
+  /**
+   * A twin painter paints every tile twice: where it is asked, and turned
+   * half round the middle. Half an arena painted is the whole of it, and
+   * neither car's side is the better one.
+   */
+  constructor(readonly cols: number, readonly rows: number, base: string, readonly twin = false) {
     this.cells = new Uint8Array(cols * rows).fill(groundIndex(base))
   }
   set(col: number, row: number, char: string): void {
     if (col < 0 || row < 0 || col >= this.cols || row >= this.rows) return
     this.cells[row * this.cols + col] = groundIndex(char)
+    if (this.twin) this.cells[(this.rows - 1 - row) * this.cols + (this.cols - 1 - col)] = groundIndex(char)
   }
   rect(c0: number, r0: number, c1: number, r1: number, char: string): void {
     for (let row = r0; row <= r1; row += 1) for (let col = c0; col <= c1; col += 1) this.set(col, row, char)
@@ -38,6 +44,16 @@ class Painter {
       this.rect(Math.round(c - half), Math.round(r - half), Math.round(c + half), Math.round(r + half), char)
     }
   }
+  /** A running-track shape: a rectangle `half` either side of the middle, with round ends of radius `r`. */
+  stadium(cx: number, cy: number, half: number, r: number, char: string): void {
+    for (let row = Math.floor(cy - r); row <= Math.ceil(cy + r); row += 1) {
+      for (let col = Math.floor(cx - half - r); col <= Math.ceil(cx + half + r); col += 1) {
+        const dx = Math.max(0, Math.abs(col + 0.5 - cx) - half)
+        const dy = row + 0.5 - cy
+        if (dx * dx + dy * dy <= r * r) this.set(col, row, char)
+      }
+    }
+  }
   border(thick: number, char: string): void {
     this.rect(0, 0, this.cols - 1, thick - 1, char)
     this.rect(0, this.rows - thick, this.cols - 1, this.rows - 1, char)
@@ -51,6 +67,12 @@ class Painter {
 
 const at = (col: number, row: number) => ({ x: Math.round((col + 0.5) * TILE), y: Math.round((row + 0.5) * TILE) })
 const spot = (kind: Spot['kind'], col: number, row: number): Spot => ({ kind, ...at(col, row) })
+
+/** A spot and its twin, turned half round the middle of an arena `cols` by `rows`. */
+const twins = (cols: number, rows: number) => (kind: Spot['kind'], col: number, row: number): Spot[] => [
+  spot(kind, col, row),
+  spot(kind, cols - 1 - col, rows - 1 - row),
+]
 
 /**
  * The Quarry. Open dirt with meadows, a car park, dunes and an ice pond, and
@@ -187,6 +209,216 @@ export function frozenLakeArena(): ArenaDoc {
   })
 }
 
+/**
+ * The Docks. A tarmac quay with dock basins cut into it (drive off the edge
+ * and you are in the harbour), a yard of stacked containers to weave
+ * between, cranes on the quay and oil on the ground. In the middle a
+ * warehouse with a door at each end and a wall inside each door: the
+ * shrine is round the back of it.
+ */
+export function docksArena(): ArenaDoc {
+  const cols = 160
+  const rows = 110
+  const p = new Painter(cols, rows, 't', true)
+  const pair = twins(cols, rows)
+
+  // The far quay is the other half of everything here: the painter twins it.
+  p.rect(2, 40, 22, 50, 'g')
+  p.line(2, 44, 58, 44, 2, 'd')
+  p.ellipse(60, 12, 6, 4, 's')
+  p.ellipse(132, 10, 5, 3, 's')
+  p.ellipse(56, 30, 3, 2, 'o')
+  p.ellipse(122, 52, 2.5, 2, 'o')
+  p.ellipse(30, 62, 2, 1.5, 'o')
+
+  // Two dock basins in the north quay, with cranes along their edges.
+  p.rect(18, 2, 44, 13, 'p')
+  p.rect(92, 2, 108, 9, 'p')
+  for (const col of [18, 28, 38]) p.rect(col, 16, col + 1, 17, 'c')
+  for (const col of [94, 104]) p.rect(col, 12, col + 1, 13, 'c')
+
+  // The container yard: stacks two tiles deep with lanes between, a few gone.
+  const gone = new Set(['110,20', '130,32', '120,38', '140,26'])
+  for (let col = 104; col <= 144; col += 10) {
+    for (let row = 20; row <= 38; row += 6) {
+      if (!gone.has(`${col},${row}`)) p.rect(col, row, col + 5, row + 1, 'c')
+    }
+  }
+
+  // The warehouse: a dirt floor, concrete walls, a door near the top of the
+  // west wall and an inner wall that makes you go round the bottom of it.
+  p.rect(66, 46, 93, 63, 'd')
+  p.rect(66, 46, 93, 46, 'c')
+  p.rect(66, 46, 67, 63, 'c')
+  p.rect(66, 48, 67, 51, 'd')
+  p.rect(72, 46, 73, 58, 'c')
+  p.ellipse(80, 50, 2, 1.5, 'o')
+  // Barriers out on the open quay, to break up a straight run at someone.
+  p.rect(36, 22, 37, 30, 'c')
+  p.rect(84, 30, 91, 31, 'c')
+  p.rect(128, 62, 129, 68, 'c')
+  p.border(2, '#')
+
+  return normalizeArena({
+    name: 'The Docks',
+    cols,
+    rows,
+    base: 't',
+    ground: p.ground(),
+    spawns: [
+      { ...at(8, 28), angle: 0 },
+      { ...at(cols - 9, rows - 29), angle: 180 },
+    ],
+    spots: [
+      spot('shrine', 80, 55),
+      ...pair('power', 50, 22), ...pair('power', 84, 14), ...pair('power', 124, 44), ...pair('power', 30, 56),
+      ...pair('power', 150, 14), ...pair('power', 100, 30),
+      ...pair('gas', 12, 16), ...pair('gas', 66, 24), ...pair('gas', 116, 10), ...pair('gas', 152, 44),
+      ...pair('gas', 46, 36), ...pair('gas', 108, 42),
+      spot('base1', 14, 30), spot('base2', cols - 15, rows - 31),
+      ...pair('crate', 40, 50), ...pair('crate', 128, 14),
+      spot('pad', 80, 55), ...pair('pad', 56, 18), ...pair('pad', 138, 44),
+    ],
+  })
+}
+
+/**
+ * Red Canyon. Rock mesas with dry washes winding between them, sand in the
+ * bottoms and mud where the water stood, a crack or two to keep clear of,
+ * and open plains at either end. The shrine sits in a hollow in the middle
+ * mesa, down a slot that doubles back on itself.
+ */
+export function redCanyonArena(): ArenaDoc {
+  const cols = 170
+  const rows = 110
+  const p = new Painter(cols, rows, 'd', true)
+  const pair = twins(cols, rows)
+
+  // The dry lakes at either end, where the cars start.
+  p.ellipse(16, 55, 9, 22, 's')
+
+  // The mesas. Each one is twinned across the middle.
+  const mesas: Array<[number, number, number, number]> = [
+    [44, 20, 15, 11], [90, 16, 17, 8], [138, 26, 13, 12], [62, 46, 6, 8], [116, 48, 7, 5],
+    [26, 92, 5, 4], [70, 30, 3, 3], [106, 32, 3, 4], [150, 50, 3, 5],
+  ]
+  for (const [cx, cy, rx, ry] of mesas) p.ellipse(cx, cy, rx, ry, '#')
+
+  // Washes down the canyon floors, and mud where the water lay last.
+  p.line(26, 38, 54, 36, 4, 's')
+  p.line(60, 6, 120, 5, 3, 's')
+  p.line(124, 40, 150, 36, 3, 's')
+  p.ellipse(90, 30, 5, 2.5, 'w')
+  p.ellipse(52, 34, 3, 2, 'w')
+  p.ellipse(158, 22, 3, 3, 'w')
+
+  // Cracks in the ground: fall in and that car is done.
+  p.line(76, 38, 80, 34, 2, 'p')
+  p.line(126, 62, 130, 66, 2, 'p')
+  p.rect(30, 4, 31, 6, 'p')
+
+  // The middle mesa and its slot: in from the west, a dog-leg, and the hollow.
+  p.ellipse(85, 55, 17, 12, '#')
+  p.line(66, 51, 76, 51, 3, 'd')
+  p.line(76, 51, 76, 57, 3, 'd')
+  p.line(76, 57, 82, 57, 3, 'd')
+  p.ellipse(85, 55, 5.5, 4.5, 'd')
+  p.border(2, '#')
+
+  return normalizeArena({
+    name: 'Red Canyon',
+    cols,
+    rows,
+    base: 'd',
+    ground: p.ground(),
+    spawns: [
+      { ...at(8, 54), angle: -90 },
+      { ...at(cols - 9, rows - 55), angle: 90 },
+    ],
+    spots: [
+      spot('shrine', 84, 54),
+      ...pair('power', 16, 40), ...pair('power', 44, 36), ...pair('power', 90, 26), ...pair('power', 120, 8),
+      ...pair('power', 150, 34), ...pair('power', 66, 62),
+      ...pair('gas', 10, 20), ...pair('gas', 30, 64), ...pair('gas', 70, 8), ...pair('gas', 114, 38),
+      ...pair('gas', 160, 10), ...pair('gas', 100, 46),
+      spot('base1', 14, 56), spot('base2', cols - 15, rows - 57),
+      ...pair('crate', 44, 50), ...pair('crate', 124, 20),
+      spot('pad', 84, 54), ...pair('pad', 40, 66), ...pair('pad', 140, 42),
+    ],
+  })
+}
+
+/**
+ * The Speedway. A tarmac oval inside a concrete wall, with gravel at the
+ * ends for anyone who brakes late, a pit lane and car parks outside, and
+ * four gaps through the inner wall to the infield. In the middle of the
+ * infield the race control tower, and in it the shrine.
+ */
+export function speedwayArena(): ArenaDoc {
+  const cols = 170
+  const rows = 104
+  const p = new Painter(cols, rows, 'g', true)
+  const pair = twins(cols, rows)
+  const cx = cols / 2
+  const cy = rows / 2
+
+  // Gravel traps beyond the ends, then the track over them.
+  p.ellipse(14, cy, 11, 30, 's')
+  p.stadium(cx, cy, 38, 38, 't')
+  // The outer wall, with a gap at each end of the pit lane.
+  p.stadium(cx, cy, 38, 39, 'c')
+  p.stadium(cx, cy, 38, 38, 't')
+  // The pit lane above the top straight, and its garages.
+  p.rect(50, 7, 120, 11, 't')
+  for (let col = 54; col <= 114; col += 8) p.rect(col, 4, col + 5, 5, 'c')
+  p.rect(48, 7, 52, 14, 't')
+  p.rect(118, 7, 122, 14, 't')
+  // The infield and the inner wall, with two gaps on this side.
+  p.stadium(cx, cy, 38, 29, 'c')
+  p.stadium(cx, cy, 38, 28, 'g')
+  p.rect(60, 21, 63, 25, 't')
+  p.rect(16, 50, 20, 53, 't')
+
+  // Car parks in the corners, with concrete stops.
+  p.rect(3, 3, 36, 12, 't')
+  for (let col = 6; col <= 30; col += 6) p.rect(col, 7, col + 2, 7, 'c')
+
+  // The infield: a service road, mud, and the tower.
+  p.line(62, 26, 74, 40, 3, 'd')
+  p.line(22, 52, 46, 52, 3, 'd')
+  p.ellipse(54, 40, 7, 4, 'w')
+  // The tower: a concrete box, a door on the north side near the west end,
+  // and a wall inside it that sends you round.
+  p.rect(74, 43, 95, 60, 'd')
+  p.rect(74, 43, 95, 44, 'c')
+  p.rect(74, 43, 75, 60, 'c')
+  p.rect(77, 43, 80, 44, 'd')
+  p.rect(74, 48, 83, 49, 'c')
+  p.border(2, '#')
+
+  return normalizeArena({
+    name: 'The Speedway',
+    cols,
+    rows,
+    base: 'g',
+    ground: p.ground(),
+    spawns: [
+      { ...at(76, 18), angle: 0 },
+      { ...at(cols - 77, rows - 19), angle: 180 },
+    ],
+    spots: [
+      spot('shrine', 84, 54),
+      ...pair('power', 40, 18), ...pair('power', 100, 18), ...pair('power', 14, 52), ...pair('power', 60, 32),
+      ...pair('power', 110, 44), ...pair('power', 20, 8),
+      ...pair('gas', 70, 9), ...pair('gas', 130, 22), ...pair('gas', 22, 34), ...pair('gas', 100, 9),
+      ...pair('gas', 40, 46), ...pair('gas', 150, 40),
+      spot('base1', 66, 9), spot('base2', cols - 67, rows - 10),
+      ...pair('crate', 34, 30), ...pair('crate', 120, 30),
+      spot('pad', 84, 54), ...pair('pad', 50, 52), ...pair('pad', 140, 18),
+    ],
+  })
+}
+
 export interface BuiltinArena {
   id: string
   name: string
@@ -197,4 +429,7 @@ export interface BuiltinArena {
 export const BUILTIN_ARENAS: readonly BuiltinArena[] = [
   { id: 'quarry', name: 'The Quarry', summary: 'Open dirt, a car park, dunes, and a crooked way into the hill', make: quarryArena },
   { id: 'frozen-lake', name: 'Frozen Lake', summary: 'A sheet of ice, a ring road, and one causeway to the island', make: frozenLakeArena },
+  { id: 'docks', name: 'The Docks', summary: 'A container yard, dock basins to fall into, and a warehouse with the shrine round the back', make: docksArena },
+  { id: 'red-canyon', name: 'Red Canyon', summary: 'Mesas, dry washes and cracks in the ground, and a slot into the middle mesa', make: redCanyonArena },
+  { id: 'speedway', name: 'The Speedway', summary: 'A walled oval, gravel at the ends, a pit lane, and the shrine in race control', make: speedwayArena },
 ]
