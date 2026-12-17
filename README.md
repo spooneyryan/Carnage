@@ -249,7 +249,7 @@ npm run build
 npm run serve
 ```
 
-Open <http://localhost:5123> twice. In one choose **Host an online game**, in
+Open <http://localhost:2276> twice. In one choose **Host an online game**, in
 the other **Join an online game**. The joiner plays on the host's arena by the
 host's rules. (`npm run dev` works too while the relay is running: Vite passes
 the WebSocket through to it.)
@@ -261,7 +261,7 @@ machine:
 npm run serve:lan
 ```
 
-The other player opens `http://<this machine's address>:5123`. Windows asks
+The other player opens `http://<this machine's address>:2276`. Windows asks
 once whether to let the server through the firewall; allow it on private
 networks.
 
@@ -332,5 +332,5 @@ Players on an older tab must reload after a deploy that moves
 | `npm run dev` | the game, with hot reload |
 | `npm test` | the simulation, editor and two-player network tests |
 | `npm run build` | typecheck and build into `host/wwwroot` |
-| `npm run serve` | the built game and the relay on <http://localhost:5123> |
+| `npm run serve` | the built game and the relay on <http://localhost:2276> |
 | `npm run serve:lan` | the same, reachable from other machines on your network |

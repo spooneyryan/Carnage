@@ -2,7 +2,7 @@
   "profiles": {
     "host": {
       "commandName": "Project",
-      "applicationUrl": "http://localhost:5123",
+      "applicationUrl": "http://localhost:2276",
       "launchBrowser": false
     }
   }

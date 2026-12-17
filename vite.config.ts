@@ -6,13 +6,13 @@ export default defineConfig({
   base: "./",
 
   // `npm run dev` serves the pages but not the relay, which is the .NET host
-  // (`npm run serve`, port 5123). The game resolves its socket against the
+  // (`npm run serve`, port 2276). The game resolves its socket against the
   // page (`coopUrl('ws/mp')`), so in dev that is this server's /ws/mp, and
   // this carries it across. Production needs none of it: the host serves the
   // built pages and the relay from one origin.
   server: {
     proxy: {
-      "/ws/mp": { target: "ws://localhost:5123", ws: true, changeOrigin: true },
+      "/ws/mp": { target: "ws://localhost:2276", ws: true, changeOrigin: true },
     },
   },
   build: {

@@ -11,7 +11,7 @@
     "test:sim": "npm run pretest && node --test tests/sim.test.mjs",
     "test:match": "npm run pretest && node --test tests/match.test.mjs",
     "serve": "dotnet run --project host",
-    "serve:lan": "dotnet run --project host --urls http://0.0.0.0:5123"
+    "serve:lan": "dotnet run --project host --urls http://0.0.0.0:2276"
   },
   "dependencies": {
     "@ccllc/arcade": "file:../GameBase/GameBase/packages/arcade",

@@ -43,5 +43,5 @@ app.UseStaticFiles();
 app.UseRouting();
 app.MapFallbackToFile("index.html");
 
-Console.WriteLine("Carnage: http://localhost:5123  (open two windows)");
+Console.WriteLine("Carnage: http://localhost:2276  (open two windows)");
 app.Run();
