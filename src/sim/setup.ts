@@ -6,12 +6,14 @@ import { normalizeArena, type ArenaDoc } from './arena.js'
 import { quarryArena } from './arenas.js'
 import { modeInfo, normalizeMode, type GameMode } from './modes.js'
 import { normalizeRules, type Rules } from './rules.js'
-import { createMatch, type State } from './sim.js'
+import { createMatch, normalizeCars, type State } from './sim.js'
 
 export interface MatchSetup {
   arena: ArenaDoc
   mode: GameMode
   rules: Rules
+  /** How many cars: two players, and the computer drives the rest. Online it is always two. */
+  cars: number
 }
 
 export function normalizeSetup(input: unknown): MatchSetup {
@@ -20,6 +22,7 @@ export function normalizeSetup(input: unknown): MatchSetup {
     arena: raw.arena ? normalizeArena(raw.arena) : quarryArena(),
     mode: normalizeMode(raw.mode),
     rules: normalizeRules(raw.rules),
+    cars: normalizeCars(raw.cars),
   }
 }
 

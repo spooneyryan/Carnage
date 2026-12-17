@@ -17,16 +17,22 @@ import type { CoopLobby } from '@ccllc/coop'
 import { createBot, type Bot } from './bot.js'
 import { createHands, keyName, padSeats, type Hands } from './controls.js'
 import { createViewHud, type ViewHud } from './hud.js'
-import { PICKUP_LABELS, drawPickupIcon } from './render/art.js'
+import { LIVERY_NAMES, PICKUP_LABELS, drawPickupIcon } from './render/art.js'
 import { createRenderer, type View } from './render/renderer.js'
 import { createSession, type OnlineSession } from './net/session.js'
 import {
   GAME_MODES,
+  MAX_CARS,
+  MIN_CARS,
   PICKUP_KINDS,
   TPS,
   modeInfo,
   normalizeMode,
   scoreOf,
+  sideCount,
+  sideScore,
+  teamOf,
+  teamPlay,
   buildMatch,
   cleanName,
   drainEvents,
@@ -132,12 +138,41 @@ for (const info of GAME_MODES) {
 }
 modeSelect.value = normalizeMode(preferences.get('mode'))
 const showModeSummary = () => {
-  $('mode-summary').textContent = modeInfo(normalizeMode(modeSelect.value)).summary
+  const chosen = normalizeMode(modeSelect.value)
+  // Read off the page: the car picker is filled in below this, and this runs first.
+  const n = Number($<HTMLSelectElement>('cars-select').value) || MIN_CARS
+  // With more than two cars, say who is with whom.
+  const sides = n <= 2 ? '' : teamPlay(chosen) ? ` ${n} cars in two teams: ${Math.ceil(n / 2)} red, ${Math.floor(n / 2)} blue.` : ` ${n} cars, every one for itself.`
+  $('mode-summary').textContent = modeInfo(chosen).summary + sides
 }
 showModeSummary()
 modeSelect.addEventListener('change', () => {
   preferences.set('mode', modeSelect.value)
   relabel(modeSelect, true)
+  showModeSummary()
+  startAttract()
+})
+
+// -- how many cars ------------------------------------------------------------------
+//
+// Every car past the players is a computer driver: against the computer it
+// is you and the rest, two players share theirs, and the arena box behind
+// the menu shows that many computer cars at it.
+
+const carsSelect = $<HTMLSelectElement>('cars-select')
+for (let n = MIN_CARS; n <= MAX_CARS; n += 1) {
+  const option = document.createElement('option')
+  option.value = String(n)
+  option.textContent = `${n} cars`
+  carsSelect.append(option)
+}
+carsSelect.value = String(Math.min(MAX_CARS, Math.max(MIN_CARS, Math.round(preferences.get('cars')))))
+const chosenCars = (): number => Number(carsSelect.value) || MIN_CARS
+relabel(carsSelect, false)
+showModeSummary()
+carsSelect.addEventListener('change', () => {
+  preferences.set('cars', chosenCars())
+  relabel(carsSelect, true)
   showModeSummary()
   startAttract()
 })
@@ -151,7 +186,7 @@ modeSelect.addEventListener('change', () => {
 let pickerStep = 1
 
 function relabel(select: HTMLSelectElement, slide: boolean): void {
-  const label = $(select.id === 'arena-select' ? 'arena-label' : 'mode-label')
+  const label = $(select.id.replace('-select', '-label'))
   label.textContent = select.selectedOptions[0]?.textContent ?? ''
   if (!slide) return
   label.classList.remove('slide-next', 'slide-prev')
@@ -299,7 +334,7 @@ function drawPreview(current: State, alpha: number, dt: number): void {
 
 function chosenSetup(): MatchSetup {
   const choice = arenaChoices().find((c) => c.key === arenaSelect.value) ?? arenaChoices()[0]!
-  return normalizeSetup({ arena: choice.load(), mode: modeSelect.value, rules: loadRules() })
+  return normalizeSetup({ arena: choice.load(), mode: modeSelect.value, rules: loadRules(), cars: chosenCars() })
 }
 
 // -- views and HUDs --------------------------------------------------------------------
@@ -351,14 +386,10 @@ function beginLocal(next: Mode, setup: MatchSetup): void {
   state = buildMatch((Math.random() * 2 ** 31) | 0, setup)
   renderer.reset(state)
   const bindings = loadBindings()
-  if (next === 'local') {
-    hands = [createHands('left', bindings, 0), createHands('right', bindings, 1)]
-  } else if (next === 'cpu') {
-    hands = [createHands('solo', bindings, 0)]
-    bots = [createBot(1)]
-  } else {
-    bots = [createBot(0), createBot(1)]
-  }
+  if (next === 'local') hands = [createHands('left', bindings, 0), createHands('right', bindings, 1)]
+  else if (next === 'cpu') hands = [createHands('solo', bindings, 0)]
+  // The players take the first seats; the computer drives every one after.
+  for (let seat = hands.length; seat < state.cars.length; seat += 1) bots.push(createBot(seat))
   paused = false
   overAt = -1
   mountHuds(next === 'attract' ? 0 : next === 'local' ? 2 : 1)
@@ -389,9 +420,10 @@ function quitToMenu(): void {
 }
 
 function inputsFor(current: State): Input[] {
-  if (mode === 'local') return [hands[0]!.read(), hands[1]!.read()]
-  if (mode === 'cpu') return [hands[0]!.read(), bots[0]!.input(current)]
-  return [bots[0]!.input(current), bots[1]!.input(current)]
+  const inputs: Input[] = []
+  for (const hand of hands) inputs.push(hand.read())
+  for (const bot of bots) inputs.push(bot.input(current))
+  return inputs
 }
 
 // -- online ------------------------------------------------------------------------------
@@ -646,7 +678,7 @@ $('again').addEventListener('click', () => {
     return
   }
   if (lastSetup && (mode === 'local' || mode === 'cpu')) {
-    beginLocal(mode, normalizeSetup({ arena: lastSetup.arena, mode: lastSetup.mode, rules: loadRules() }))
+    beginLocal(mode, normalizeSetup({ arena: lastSetup.arena, mode: lastSetup.mode, rules: loadRules(), cars: lastSetup.cars }))
     show(null)
   }
 })
@@ -896,25 +928,46 @@ createLoop({
   cancelFrame: frameCap.cancel,
 }).start()
 
-/** What each seat is called on this screen. Online, the other driver goes by the name they sent. */
-function seatNames(current: State): string[] {
-  if (mode === 'cpu') return ['You', 'The computer']
+/**
+ * What each side is called on this screen: a seat in a free-for-all, red and
+ * blue in a team mode. Online, the other driver goes by the name they sent;
+ * against the computer you are You, and its cars go by their colours.
+ */
+function sideNames(current: State): string[] {
+  const many = current.cars.length > 2
+  if (many && teamPlay(current.mode)) return mode === 'cpu' ? ['Your side', 'Their side'] : ['Red', 'Blue']
+  if (mode === 'cpu') return current.cars.map((car) => (car.seat === 0 ? 'You' : many ? LIVERY_NAMES[car.seat] ?? 'They' : 'The computer'))
   if (mode === 'online') {
     const mine = session?.seat ?? 0
     return current.cars.map((car) => (car.seat === mine ? 'You' : car.name || 'They'))
   }
-  return ['Red', 'Blue']
+  return current.cars.map((car) => LIVERY_NAMES[car.seat] ?? 'They')
 }
 
 function showResults(current: State): void {
   const [a, b] = current.cars
   if (!a || !b) return
-  const names = seatNames(current)
+  const names = sideNames(current)
   const winner = current.winner
-  $('results-title').textContent = winner < 0 ? 'A draw' : `${names[winner]} ${names[winner] === 'You' || names[winner] === 'They' ? 'win' : 'wins'}!`
+  const name = names[winner] ?? ''
+  const plural = name === 'You' || name === 'They' || name.endsWith('side')
+  $('results-title').textContent = winner < 0 ? 'A draw' : `${name} ${plural ? 'win' : 'wins'}!`
+  // Red and blue have their own styles; a free-for-all colour past them shows plain.
   $('results-title').className = winner === 0 ? 'red' : winner === 1 ? 'blue' : ''
   const unit = modeInfo(current.mode).unit.toLowerCase()
-  $('results-score').textContent = current.mode === 'deathmatch' ? `${a.kills} – ${b.kills}` : `${scoreOf(current, a)} – ${scoreOf(current, b)} ${unit} · ${a.kills} – ${b.kills} kills`
+  const score = (side: number) => (current.cars.length > 2 ? sideScore(current, side) : scoreOf(current, current.cars[side]!))
+  if (current.cars.length > 2 && sideCount(current) > 2) {
+    // Every car for itself: the whole table, best first.
+    const rows = current.cars.map((car) => ({ name: names[car.seat]!, score: scoreOf(current, car), kills: car.kills }))
+    rows.sort((x, y) => y.score - x.score || y.kills - x.kills)
+    $('results-score').textContent = rows.map((row) => `${row.name} ${row.score}`).join(' · ') + (current.mode === 'deathmatch' ? '' : ` ${unit}`)
+  } else if (current.cars.length > 2) {
+    const kills = [0, 0]
+    for (const car of current.cars) kills[teamOf(current, car.seat)]! += car.kills
+    $('results-score').textContent = `${score(0)} – ${score(1)} ${unit} · ${kills[0]} – ${kills[1]} kills`
+  } else {
+    $('results-score').textContent = current.mode === 'deathmatch' ? `${a.kills} – ${b.kills}` : `${score(0)} – ${score(1)} ${unit} · ${a.kills} – ${b.kills} kills`
+  }
   $('results-note').textContent = mode === 'online' ? 'Again asks the other player for a rematch.' : ''
   show('results')
 }

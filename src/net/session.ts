@@ -110,7 +110,8 @@ export function createSession(options: SessionOptions): OnlineSession {
       localInput: (tick) => options.localInput() + nameBits(cleanName(options.name()), tick),
       start: (ctx) => {
         seat = ctx.seat
-        setup = normalizeSetup(ctx.payload)
+        // Online is one car a machine, whatever the host's menu says.
+        setup = { ...normalizeSetup(ctx.payload), cars: 2 }
         sim = buildMatch(ctx.seed, setup)
         heard.clear()
         renderer.reset(sim)
@@ -171,7 +172,7 @@ export function createSession(options: SessionOptions): OnlineSession {
     get paused() { return coop.paused },
     host({ name, setup: chosen, private: isPrivate }) {
       const { art, tooBig } = artToSend(options.carArt())
-      coop.host({ name, levelName: describeSetup(chosen), payload: art ? { ...chosen, art } : chosen, seed: mintSeed(), private: isPrivate })
+      coop.host({ name, levelName: describeSetup(chosen), payload: art ? { ...chosen, cars: 2, art } : { ...chosen, cars: 2 }, seed: mintSeed(), private: isPrivate })
       return { artLeftOut: tooBig }
     },
     list: () => coop.list(),

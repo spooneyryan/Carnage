@@ -9,7 +9,7 @@
 import { PIT, TILE, tileAt, type ArenaWorld } from './sim/arena.js'
 import { pack, type Input } from './sim/input.js'
 import { distanceField, routeMap, waypoint } from './route.js'
-import { PAD_RADIUS, objectiveFor, type Car, type State } from './sim/sim.js'
+import { PAD_RADIUS, nearestFoe, objectiveFor, type Car, type State } from './sim/sim.js'
 
 export interface Bot {
   input(state: State): Input
@@ -80,7 +80,8 @@ export function createBot(seat: number, skill = 1): Bot {
   return {
     input(state) {
       const me = state.cars[seat]
-      const foe = state.cars[1 - seat]
+      // The car to fight: the nearest on another side, of however many there are.
+      const foe = nearestFoe(state, seat)
       if (!me || !me.alive || state.countdown > 0 || state.over) return 0
       const { world, rules } = state
       const rig = me.rig

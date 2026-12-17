@@ -11,9 +11,12 @@
 
 import { createViewCamera, type ViewCamera } from '@ccllc/arcade/render'
 import type { SpriteAsset } from '@ccllc/arcade/sprite'
-import { BASE_RADIUS, PAD_RADIUS, TILE, TPS, objectiveFor, type Car, type GameEvent, type Objective, type PickupKind, type State } from '../sim/index.js'
+import { BASE_RADIUS, PAD_RADIUS, TILE, TPS, objectiveFor, sameSide, teamOf, type Car, type GameEvent, type Objective, type PickupKind, type State } from '../sim/index.js'
 import type { Workshop } from '../store.js'
 import { LIVERIES, PICKUP_LABELS, drawBase, drawCar, drawCrate, drawFlag, drawMine, drawPad, drawPickup } from './art.js'
+
+/** A seat's colour: its side's, so teammates match and every car in a free-for-all has its own. */
+const paint = (state: State, seat: number): string => LIVERIES[teamOf(state, seat) % LIVERIES.length]!
 import { createEffects, type Effects } from './effects.js'
 import { createEngineSound } from './engine.js'
 import { createSounds, type Sounds } from './sounds.js'
@@ -327,13 +330,13 @@ export function createRenderer(): Renderer {
             sounds.play('grab', loudness(views, state, event.x, event.y) * 0.6)
             break
           case 'delivered':
-            effects.float(event.x, event.y - 40, 'DELIVERED', LIVERIES[event.seat % 2]!)
+            effects.float(event.x, event.y - 40, 'DELIVERED', paint(state, event.seat))
             effects.sparks(event.x, event.y, 14, '#ffcf3c')
             sounds.play('score', mine(event.seat) ? 0.9 : 0.5)
             break
           case 'flag': {
             const words = { taken: 'FLAG TAKEN', dropped: 'FLAG DROPPED', returned: 'FLAG HOME', captured: 'CAPTURED!' }[event.action]
-            effects.float(event.x, event.y - 70, words, LIVERIES[event.flag % 2]!)
+            effects.float(event.x, event.y - 70, words, paint(state, event.flag))
             if (event.action === 'captured') {
               effects.sparks(event.x, event.y, 20, '#ffcf3c')
               sounds.play('score', 0.9)
@@ -341,7 +344,7 @@ export function createRenderer(): Renderer {
             break
           }
           case 'pad':
-            effects.float(event.x, event.y - 60, event.action === 'taken' ? 'PAD TAKEN' : 'PAD GREY', event.action === 'taken' ? LIVERIES[event.seat % 2]! : '#c9c2b4')
+            effects.float(event.x, event.y - 60, event.action === 'taken' ? 'PAD TAKEN' : 'PAD GREY', event.action === 'taken' ? paint(state, event.seat) : '#c9c2b4')
             sounds.play(event.action === 'taken' ? 'score' : 'grab', mine(event.seat) ? 0.8 : loudness(views, state, event.x, event.y) * 0.6)
             break
           case 'killed': {
@@ -481,7 +484,7 @@ export function createRenderer(): Renderer {
           if (!visible(m.x, m.y, 30)) continue
           ctx.save()
           ctx.translate(m.x, m.y)
-          drawMine(ctx, m.arm === 0, t, m.owner)
+          drawMine(ctx, m.arm === 0, t, m.owner >= 0 ? teamOf(state, m.owner) : -1)
           ctx.restore()
         }
         for (const pulse of pulses) {
@@ -498,7 +501,7 @@ export function createRenderer(): Renderer {
           ctx.beginPath()
           ctx.arc(bomb.x, bomb.y, 13, 0, Math.PI * 2)
           ctx.fill()
-          ctx.strokeStyle = LIVERIES[bomb.owner % 2]!
+          ctx.strokeStyle = paint(state, bomb.owner)
           ctx.lineWidth = 3
           ctx.stroke()
           const blink = bomb.fuse < 60 ? 10 : 3
@@ -531,7 +534,7 @@ export function createRenderer(): Renderer {
           ctx.moveTo(ax, ay)
           ctx.lineTo(crate.x, crate.y)
           ctx.stroke()
-          ctx.strokeStyle = LIVERIES[crate.carrier % 2]!
+          ctx.strokeStyle = paint(state, crate.carrier)
           ctx.lineWidth = 2
           ctx.stroke()
         }
@@ -540,7 +543,7 @@ export function createRenderer(): Renderer {
           ctx.save()
           ctx.translate(crate.x, crate.y)
           ctx.rotate(Math.atan2(crate.vy, crate.vx) * 0.15 + crate.id)
-          drawCrate(ctx, crate.carrier)
+          drawCrate(ctx, crate.carrier >= 0 ? teamOf(state, crate.carrier) : -1)
           ctx.restore()
         }
         // Flags on the ground: at home, or dropped with a ring running down to its return.
@@ -549,7 +552,7 @@ export function createRenderer(): Renderer {
           ctx.save()
           ctx.translate(flag.x, flag.y)
           if (!flag.home) {
-            ctx.strokeStyle = LIVERIES[flag.seat % 2]!
+            ctx.strokeStyle = paint(state, flag.seat)
             ctx.lineWidth = 4
             ctx.beginPath()
             ctx.arc(0, 0, 34, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (flag.returnTicks / (state.rules.flagReturn * TPS)))
@@ -566,13 +569,13 @@ export function createRenderer(): Renderer {
           ctx.translate(p.x, p.y)
           ctx.rotate(p.heading)
           drawCar(ctx, {
-            seat: car.seat,
+            seat: teamOf(state, car.seat),
             steer: car.rig.steer,
             mod: car.mod,
             nitro: car.nitroTicks > 0,
             shield: car.shield > 0,
             brake: car.throttle === 0 && Math.hypot(car.rig.vx, car.rig.vy) > 40,
-            sprite: onlineArt[car.seat] !== undefined ? onlineArt[car.seat]! : (carSprites[car.seat % 2] ?? null),
+            sprite: onlineArt[car.seat] !== undefined ? onlineArt[car.seat]! : (carSprites[teamOf(state, car.seat)] ?? null),
             time: t,
           })
           ctx.restore()
@@ -608,7 +611,7 @@ export function createRenderer(): Renderer {
           ctx.rotate(missile.heading)
           ctx.fillStyle = '#e8ecef'
           ctx.fillRect(-12, -4, 22, 8)
-          ctx.fillStyle = LIVERIES[missile.owner % 2]!
+          ctx.fillStyle = paint(state, missile.owner)
           ctx.beginPath()
           ctx.moveTo(10, -4)
           ctx.lineTo(18, 0)
@@ -668,7 +671,7 @@ function drawMarkers(ctx: CanvasRenderingContext2D, state: State, view: View, po
     ctx.save()
     ctx.translate(x, y)
     ctx.rotate(pose.heading)
-    ctx.fillStyle = LIVERIES[car.seat % 2]!
+    ctx.fillStyle = paint(state, car.seat)
     ctx.strokeStyle = '#120e0b'
     ctx.lineWidth = 2
     ctx.beginPath()
@@ -698,16 +701,20 @@ function drawNames(ctx: CanvasRenderingContext2D, state: State, view: View, pose
     ctx.lineWidth = 4
     ctx.strokeStyle = 'rgba(0, 0, 0, 0.75)'
     ctx.strokeText(car.name, px, py)
-    ctx.fillStyle = LIVERIES[car.seat % 2]!
+    ctx.fillStyle = paint(state, car.seat)
     ctx.fillText(car.name, px, py)
     ctx.restore()
   }
 }
 
-/** An arrow at the edge of a view pointing at the other car when it is off screen. */
+/** An arrow at the edge of a view pointing at each car on another side that is off screen. */
 function drawPointer(ctx: CanvasRenderingContext2D, state: State, view: View, cx: number, cy: number, zoom: number): void {
-  const foe = state.cars[1 - view.seat]
-  if (!foe || !foe.alive) return
+  for (const foe of state.cars) {
+    if (foe.alive && !sameSide(state, foe.seat, view.seat)) drawPointerAt(ctx, state, foe, view, cx, cy, zoom)
+  }
+}
+
+function drawPointerAt(ctx: CanvasRenderingContext2D, state: State, foe: Car, view: View, cx: number, cy: number, zoom: number): void {
   const dx = (foe.rig.x - cx) * zoom
   const dy = (foe.rig.y - cy) * zoom
   const halfW = view.w / 2 - 30
@@ -720,7 +727,7 @@ function drawPointer(ctx: CanvasRenderingContext2D, state: State, view: View, cx
   ctx.save()
   ctx.translate(px, py)
   ctx.rotate(angle)
-  ctx.fillStyle = LIVERIES[foe.seat % 2]!
+  ctx.fillStyle = paint(state, foe.seat)
   ctx.strokeStyle = '#000'
   ctx.lineWidth = 2
   ctx.beginPath()
@@ -821,7 +828,7 @@ function drawMinimap(ctx: CanvasRenderingContext2D, state: State, view: View, te
   }
   if (state.mode === 'haul' || state.mode === 'flag') {
     state.world.bases.forEach((base, seat) => {
-      ctx.strokeStyle = LIVERIES[seat % 2]!
+      ctx.strokeStyle = paint(state, seat)
       ctx.lineWidth = 2
       ctx.beginPath()
       ctx.arc(x + base.x * k, y + base.y * k, Math.max(4, BASE_RADIUS * k), 0, Math.PI * 2)
@@ -829,7 +836,7 @@ function drawMinimap(ctx: CanvasRenderingContext2D, state: State, view: View, te
     })
   }
   for (const pad of state.pads) {
-    ctx.fillStyle = pad.owner >= 0 ? LIVERIES[pad.owner % 2]! : '#9c968c'
+    ctx.fillStyle = pad.owner >= 0 ? paint(state, pad.owner) : '#9c968c'
     ctx.fillRect(x + pad.x * k - 3.5, y + pad.y * k - 3.5, 7, 7)
   }
   for (const crate of state.crates) {
@@ -837,7 +844,7 @@ function drawMinimap(ctx: CanvasRenderingContext2D, state: State, view: View, te
     ctx.fillRect(x + crate.x * k - 2, y + crate.y * k - 2, 4, 4)
   }
   for (const flag of state.flags) {
-    ctx.fillStyle = LIVERIES[flag.seat % 2]!
+    ctx.fillStyle = paint(state, flag.seat)
     ctx.strokeStyle = '#000'
     ctx.lineWidth = 1
     ctx.beginPath()
@@ -850,7 +857,7 @@ function drawMinimap(ctx: CanvasRenderingContext2D, state: State, view: View, te
   }
   for (const car of state.cars) {
     if (!car.alive) continue
-    ctx.fillStyle = LIVERIES[car.seat % 2]!
+    ctx.fillStyle = paint(state, car.seat)
     ctx.strokeStyle = '#fff'
     ctx.lineWidth = 1
     ctx.beginPath()

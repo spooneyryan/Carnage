@@ -510,3 +510,13 @@ test('mines, fires and stalls are snapshotted and fingerprinted', () => {
   state.cars[1].stalled = 19
   assert.notEqual(fingerprint(state), before)
 })
+
+test('top speed goes to 3×, and the hard ceiling rises past 2× with it', () => {
+  assert.equal(normalizeRules({ carSpeed: 3 }).carSpeed, 3)
+  assert.equal(normalizeRules({ carSpeed: 9 }).carSpeed, 3)
+  const at = (carSpeed) => buildMatch(1, normalizeSetup({ rules: { carSpeed } }))
+  assert.equal(at(1).feel.maxSpeed, 1800, 'up to 2× the ceiling is as it was')
+  assert.equal(at(2).feel.maxSpeed, 1800)
+  assert.equal(at(3).feel.maxSpeed, 2700)
+  assert.ok(at(3).tune.topSpeed > at(2).tune.topSpeed * 1.4)
+})

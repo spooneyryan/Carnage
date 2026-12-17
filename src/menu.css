@@ -480,6 +480,7 @@ body[data-screen="menu"] .corner { z-index: 12; }
 }
 .picker:nth-of-type(2) { animation-delay: 0.55s; }
 .picker:nth-of-type(3) { animation-delay: 0.62s; }
+.picker:nth-of-type(4) { animation-delay: 0.69s; }
 .picker::before {
   content: "";
   position: absolute;

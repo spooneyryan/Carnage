@@ -35,14 +35,22 @@ npm run dev
 ```
 
 Open the address Vite prints. The title poster comes first: press Enter, or
-click it, for the menu (Esc on the menu goes back to it). On the menu two
-computer drivers race in the arena box; ◀ ▶ under it pick the arena and the
-way to win, and the arrow keys or the pointer pick one of:
+click it, for the menu (Esc on the menu goes back to it). On the menu
+computer drivers race in the arena box; ◀ ▶ under it pick the arena, the
+way to win and how many cars, and the arrow keys or the pointer pick one of:
 
 - **Two players · one keyboard.** The screen splits down the middle, red on
   the left, blue on the right.
 - **Against the computer.** You drive red.
 - **Host an online game** and **Join an online game**: see below.
+
+**2 to 6 cars.** Every car past the players is a computer car: against the
+computer it is you and the rest, two players share theirs. In a deathmatch or
+Collect it is every car for itself, each in its own colour. In Haul, Capture
+the flag and Control the bases the cars split into red and blue teams (you
+are red; with an odd number red has the extra car). Teammates' bullets, blasts
+and rams pass each other by, and a team's score is its cars' added up. Online
+is always one car each.
 
 Five arenas come with the game:
 
@@ -176,7 +184,8 @@ Controls**, and the zoom lasts until the match ends.
 ### Settings
 
 **Rules**: nearly every number the game plays by, from the wrecks to win, the
-time limit and armour to how fast the tank empties, how often gas and weapons
+time limit and armour to how fast the tank empties, the cars' top speed (up
+to 3×; the extra pays off on tarmac, since grass and dirt hold every car back), how often gas and weapons
 turn up, and each weapon's damage, charges and duration. Online, the host's
 rules are the ones played. **Controls**: click a key to change it. **Display**:
 volume, the engine sound's level (or off), camera zoom, screen shake, the minimap, a frame rate cap (60, 90 or

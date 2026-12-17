@@ -45,7 +45,7 @@
           </div>
           <div class="menu-right">
             <div class="arena-window" id="arena-window">
-              <canvas id="arena-preview" aria-label="The chosen arena, with two computer cars at it"></canvas>
+              <canvas id="arena-preview" aria-label="The chosen arena, with computer cars at it"></canvas>
               <span class="arena-wipe"></span>
             </div>
             <div class="picker" data-pad-group data-for="arena-select">
@@ -59,6 +59,12 @@
               <span class="picker-label"><span class="picker-text" id="mode-label" aria-live="polite"></span></span>
               <button type="button" class="picker-arrow next" data-step="1" aria-label="Next mode"></button>
               <select id="mode-select" class="sr-only" tabindex="-1" aria-label="Mode"></select>
+            </div>
+            <div class="picker" data-pad-group data-for="cars-select">
+              <button type="button" class="picker-arrow prev" data-step="-1" aria-label="Fewer cars"></button>
+              <span class="picker-label"><span class="picker-text" id="cars-label" aria-live="polite"></span></span>
+              <button type="button" class="picker-arrow next" data-step="1" aria-label="More cars"></button>
+              <select id="cars-select" class="sr-only" tabindex="-1" aria-label="Cars"></select>
             </div>
             <p id="mode-summary" class="mode-summary"></p>
           </div>

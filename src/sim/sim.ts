@@ -41,7 +41,63 @@ import { normalizeRules, type Rules } from './rules.js'
 
 export const TPS = 60
 const DT = 1 / TPS
+/** Players online: one machine each. A match played on one machine can add computer cars, up to MAX_CARS. */
 export const SEATS = 2
+export const MIN_CARS = 2
+export const MAX_CARS = 6
+
+/**
+ * The modes played as two sides. With more than two cars the even seats
+ * drive for red and the odd for blue; in every other mode it is every car
+ * for itself.
+ */
+const TEAM_MODES: readonly GameMode[] = ['haul', 'flag', 'bases']
+export const teamPlay = (mode: GameMode): boolean => TEAM_MODES.includes(mode)
+
+/**
+ * The side a seat drives for, which is also its colour: red (0) or blue (1)
+ * in a team mode, its own seat in a free-for-all. With two cars the two
+ * readings agree, so a two-car match plays exactly as it always has.
+ */
+export function teamOf(state: { mode: GameMode }, seat: number): number {
+  return teamPlay(state.mode) ? seat % 2 : seat
+}
+
+/** Whether two seats drive for the same side: a car's own shots, blasts and rams pass its teammates by. */
+export function sameSide(state: { mode: GameMode }, a: number, b: number): boolean {
+  return teamOf(state, a) === teamOf(state, b)
+}
+
+/** How many sides there are: two in a team mode, one per car otherwise. */
+export function sideCount(state: State): number {
+  return teamPlay(state.mode) ? 2 : state.cars.length
+}
+
+/** A side's score: its cars' scores added up. */
+export function sideScore(state: State, side: number): number {
+  let total = 0
+  for (const car of state.cars) if (teamOf(state, car.seat) === side) total += scoreOf(state, car)
+  return total
+}
+
+/** The nearest car on another side, living ones only unless `any`. */
+export function nearestFoe(state: State, seat: number, any = false): Car | undefined {
+  const me = state.cars[seat]
+  if (!me) return undefined
+  let best: Car | undefined
+  let bestD = Infinity
+  for (const car of state.cars) {
+    if (sameSide(state, car.seat, seat) || (!any && !car.alive)) continue
+    const dx = car.rig.x - me.rig.x
+    const dy = car.rig.y - me.rig.y
+    const d = dx * dx + dy * dy
+    if (d < bestD) {
+      bestD = d
+      best = car
+    }
+  }
+  return best
+}
 
 // -- the car ------------------------------------------------------------------
 
@@ -251,7 +307,7 @@ export interface Dynamic extends RandomState {
   clock: number
   overtime: boolean
   over: boolean
-  /** The winner's seat, once over. */
+  /** The winning side once over (see `teamOf`): a seat in a free-for-all, red 0 or blue 1 in a team mode. */
   winner: number
   nextId: number
   gasTimer: number
@@ -285,6 +341,44 @@ export interface MatchSetupLike {
   arena: ArenaDoc | unknown
   mode?: GameMode | unknown
   rules: Rules | unknown
+  /** How many cars, MIN_CARS to MAX_CARS; two when left out. */
+  cars?: number | unknown
+}
+
+/** Clamp anything to a car count. */
+export function normalizeCars(value: unknown): number {
+  const n = typeof value === 'number' && Number.isFinite(value) ? Math.round(value) : MIN_CARS
+  return Math.min(MAX_CARS, Math.max(MIN_CARS, n))
+}
+
+/**
+ * Where a car starts: on its side's starting spot, or beside it when a car
+ * is already there, in rows across the way the spot faces. A place on rock,
+ * a pit or another car is passed over; if every one is, the spot itself.
+ */
+function startPlace(state: State, spawn: { x: number; y: number; angle: number }, seat: number): { x: number; y: number } {
+  const heading = (spawn.angle * Math.PI) / 180
+  const ax = -sin(heading)
+  const ay = cos(heading)
+  const bx = -cos(heading)
+  const by = -sin(heading)
+  const gap = 150
+  const offsets: Array<[number, number]> = [[0, 0], [1, 0], [-1, 0], [0, 1], [1, 1], [-1, 1], [2, 0], [-2, 0], [0, 2], [2, 1], [-2, 1], [1, 2], [-1, 2]]
+  for (const [across, back] of offsets) {
+    const x = spawn.x + (ax * across + bx * back) * gap
+    const y = spawn.y + (ay * across + by * back) * gap
+    // The spot itself is the arena maker's choice; beside it has to be open ground.
+    if ((across !== 0 || back !== 0) && !discClear(state.world, x, y, 60)) continue
+    let taken = false
+    for (const car of state.cars) {
+      if (car.seat === seat || !car.alive) continue
+      const dx = car.rig.x - x
+      const dy = car.rig.y - y
+      if (dx * dx + dy * dy < 120 * 120) taken = true
+    }
+    if (!taken) return { x, y }
+  }
+  return { x: spawn.x, y: spawn.y }
 }
 
 // -- building a match ----------------------------------------------------------
@@ -301,8 +395,11 @@ export function carTune(rules: Rules): RacingTune {
 export function createMatch(seed: number, setup: MatchSetupLike, world?: ArenaWorld): State {
   const rules = normalizeRules(setup.rules)
   const arena = world ?? buildArena(setup.arena)
-  const feel = normalizeRacingFeel({ preset: 'stadium', maxSpeed: 1800, maxYaw: 12, wallBounce: 0.35, wallFriction: 0.25, carBounce: 0.4, spinTicks: 60 })
+  // The hard ceiling on any car's speed, nitro and all: 1800 up to a top speed of 2×, rising with it past that.
+  const maxSpeed = Math.max(1800, 900 * rules.carSpeed)
+  const feel = normalizeRacingFeel({ preset: 'stadium', maxSpeed, maxYaw: 12, wallBounce: 0.35, wallFriction: 0.25, carBounce: 0.4, spinTicks: 60 })
   const mode = normalizeMode(setup.mode)
+  const carCount = normalizeCars(setup.cars)
   const state: State = {
     world: arena,
     mode,
@@ -334,12 +431,13 @@ export function createMatch(seed: number, setup: MatchSetupLike, world?: ArenaWo
     flags: [],
     pads: [],
   }
-  for (let seat = 0; seat < SEATS; seat += 1) {
+  for (let seat = 0; seat < carCount; seat += 1) {
     const spawn = arena.spawns[seat % arena.spawns.length]!
+    const place = startPlace(state, spawn, seat)
     state.cars.push({
       seat,
       name: '',
-      rig: createRacingCar(spawn.x, spawn.y, (spawn.angle * Math.PI) / 180),
+      rig: createRacingCar(place.x, place.y, (spawn.angle * Math.PI) / 180),
       hp: rules.maxHealth,
       fuel: rules.startFuel,
       fumes: rules.fumesSeconds * TPS,
@@ -646,8 +744,14 @@ function resolveFixed(car: RacingCarState, tune: RacingTune, px: number, py: num
 // -- cars against each other -------------------------------------------------------
 
 function collideCars(state: State): void {
-  const [a, b] = state.cars
-  if (!a || !b || !a.alive || !b.alive) return
+  const cars = state.cars
+  for (let i = 0; i < cars.length; i += 1) {
+    for (let j = i + 1; j < cars.length; j += 1) collidePair(state, cars[i]!, cars[j]!)
+  }
+}
+
+function collidePair(state: State, a: Car, b: Car): void {
+  if (!a.alive || !b.alive) return
   const { tune, feel, rules } = state
   const radius = tune.radius
   let hardest = 0
@@ -680,7 +784,7 @@ function collideCars(state: State): void {
     }
   }
   if (hardest > 200) state.events.push({ type: 'crash', x: hx, y: hy, speed: hardest })
-  if (hardest > 320 && rules.ramDamage > 0) {
+  if (hardest > 320 && rules.ramDamage > 0 && !sameSide(state, a.seat, b.seat)) {
     const damage = (hardest - 320) * 0.05 * rules.ramDamage
     // The faster car does the ramming and takes less of it.
     const aFast = hypot(a.rig.vx, a.rig.vy) >= hypot(b.rig.vx, b.rig.vy)
@@ -769,7 +873,7 @@ function fireFlame(state: State, car: Car): void {
   const rig = car.rig
   car.gunCooldown = FLAME_BEAT
   for (const other of state.cars) {
-    if (!other.alive || other.seat === car.seat || other.shield > 0) continue
+    if (!other.alive || sameSide(state, other.seat, car.seat) || other.shield > 0) continue
     const dx = other.rig.x - rig.x
     const dy = other.rig.y - rig.y
     const d = hypot(dx, dy)
@@ -829,7 +933,7 @@ function useSpecial(state: State, car: Car): void {
   } else if (kind === 'emp') {
     // Everyone else in reach stalls, shield or no: it is the engine, not the armour.
     for (const other of state.cars) {
-      if (!other.alive || other.seat === car.seat) continue
+      if (!other.alive || sameSide(state, other.seat, car.seat)) continue
       if (hypot(other.rig.x - rig.x, other.rig.y - rig.y) > state.rules.empRadius) continue
       other.stalled = Math.round(state.rules.empSeconds * TPS)
       other.nitroTicks = 0
@@ -877,7 +981,7 @@ function moveBullets(state: State): void {
       }
       if (state.crates.length > 0 && shootCrate(state, bullet)) continue outer
       for (const car of state.cars) {
-        if (!car.alive || car.seat === bullet.owner) continue
+        if (!car.alive || sameSide(state, car.seat, bullet.owner)) continue
         if (inCar(state, car, bullet.x, bullet.y, 3)) {
           hurt(state, car, state.rules.gunDamage, bullet.owner, bullet.x, bullet.y)
           // A little shove along the bullet's way.
@@ -900,7 +1004,17 @@ function moveMissiles(state: State): void {
   let kept = 0
   for (let i = 0; i < list.length; i += 1) {
     const missile = list[i]!
-    const target = state.cars.find((car) => car.seat !== missile.owner && car.alive)
+    let target: Car | undefined
+    let targetD = Infinity
+    for (const car of state.cars) {
+      if (!car.alive || sameSide(state, car.seat, missile.owner)) continue
+      const dx = car.rig.x - missile.x
+      const dy = car.rig.y - missile.y
+      if (dx * dx + dy * dy < targetD) {
+        targetD = dx * dx + dy * dy
+        target = car
+      }
+    }
     if (target && missile.life < MISSILE_LIFE - 8) {
       const want = atan2(target.rig.y - missile.y, target.rig.x - missile.x)
       const turn = normalizeAngle(want - missile.heading)
@@ -911,7 +1025,7 @@ function moveMissiles(state: State): void {
     missile.y += sin(missile.heading) * MISSILE_SPEED * DT
     missile.life -= 1
     let burst = missile.life <= 0 || solidAt(state.world, missile.x, missile.y)
-    for (const car of state.cars) if (!burst && car.alive && car.seat !== missile.owner && inCar(state, car, missile.x, missile.y, 6)) burst = true
+    for (const car of state.cars) if (!burst && car.alive && !sameSide(state, car.seat, missile.owner) && inCar(state, car, missile.x, missile.y, 6)) burst = true
     if (burst) {
       explode(state, missile.x, missile.y, 110, state.rules.missileDamage, missile.owner, 'small')
       continue
@@ -931,7 +1045,7 @@ function tickBombs(state: State): void {
     let go = bomb.fuse <= 0
     if (!go && BOMB_FUSE - bomb.fuse > BOMB_ARM) {
       for (const car of state.cars) {
-        if (!car.alive || car.seat === bomb.owner) continue
+        if (!car.alive || sameSide(state, car.seat, bomb.owner)) continue
         const dx = car.rig.x - bomb.x
         const dy = car.rig.y - bomb.y
         if (dx * dx + dy * dy < BOMB_TRIGGER * BOMB_TRIGGER) go = true
@@ -955,7 +1069,7 @@ function tickMines(state: State): void {
     if (mine.arm > 0) mine.arm -= 1
     let go = false
     if (mine.arm === 0) {
-      for (const car of state.cars) if (car.alive && car.seat !== mine.owner && inCar(state, car, mine.x, mine.y, MINE_REACH)) go = true
+      for (const car of state.cars) if (car.alive && !sameSide(state, car.seat, mine.owner) && inCar(state, car, mine.x, mine.y, MINE_REACH)) go = true
     }
     if (go) {
       explode(state, mine.x, mine.y, MINE_BLAST, state.rules.mineDamage, mine.owner, 'small')
@@ -985,7 +1099,7 @@ function explode(state: State, x: number, y: number, radius: number, damage: num
   state.events.push({ type: 'boom', x, y, size })
   // A blast cuts every line it reaches that is not its owner's.
   for (const crate of state.crates) {
-    if (crate.carrier < 0 || crate.carrier === owner) continue
+    if (crate.carrier < 0 || sameSide(state, crate.carrier, owner)) continue
     if (hypot(crate.x - x, crate.y - y) < radius + CRATE_RADIUS) cutLine(state, crate.carrier, crate.link)
   }
   for (const car of state.cars) {
@@ -996,7 +1110,8 @@ function explode(state: State, x: number, y: number, radius: number, damage: num
     const reach = radius + state.tune.radius
     if (d >= reach) continue
     const share = 1 - d / reach
-    hurt(state, car, damage * share * (car.seat === owner ? 0.5 : 1), owner, car.rig.x, car.rig.y)
+    // Its owner takes half; the owner's teammates take none.
+    if (car.seat === owner || !sameSide(state, car.seat, owner)) hurt(state, car, damage * share * (car.seat === owner ? 0.5 : 1), owner, car.rig.x, car.rig.y)
     const push = 700 * share
     const nx = d > 1e-6 ? dx / d : 1
     const ny = d > 1e-6 ? dy / d : 0
@@ -1129,7 +1244,7 @@ function spawnPickups(state: State): void {
       state.crateTimer = Math.round(rules.crateEvery * TPS)
       let loose = 0
       for (const crate of state.crates) if (crate.carrier < 0) loose += 1
-      if (state.crates.length < rules.maxCrates + SEATS * rules.maxTow && loose < rules.maxCrates) spawnCrate(state)
+      if (state.crates.length < rules.maxCrates + state.cars.length * rules.maxTow && loose < rules.maxCrates) spawnCrate(state)
     }
   }
   state.gasTimer -= 1
@@ -1396,7 +1511,7 @@ function shootCrate(state: State, bullet: Bullet): boolean {
   const reach = CRATE_RADIUS + 4
   for (const crate of state.crates) {
     // Your own crates let your bullets through: a reverse gun fires over them.
-    if (crate.carrier === bullet.owner) continue
+    if (crate.carrier >= 0 && sameSide(state, crate.carrier, bullet.owner)) continue
     const dx = bullet.x - crate.x
     const dy = bullet.y - crate.y
     if (dx * dx + dy * dy >= reach * reach) continue
@@ -1448,7 +1563,7 @@ function runCrates(state: State): void {
   // A towed crate inside its car's base is delivered; the line closes up behind it.
   for (let i = 0; i < state.crates.length; ) {
     const crate = state.crates[i]!
-    const base = crate.carrier >= 0 ? world.bases[crate.carrier] : undefined
+    const base = crate.carrier >= 0 ? world.bases[teamOf(state, crate.carrier)] : undefined
     if (!base || hypot(crate.x - base.x, crate.y - base.y) >= BASE_RADIUS) {
       i += 1
       continue
@@ -1509,8 +1624,8 @@ function runFlags(state: State): void {
       flag.x = car.rig.x
       flag.y = car.rig.y
       // Home with their flag, while your own is home too: a capture.
-      const own = state.flags[car.seat]
-      const base = world.bases[car.seat]!
+      const own = state.flags[teamOf(state, car.seat)]
+      const base = world.bases[teamOf(state, car.seat)]!
       if (own && own.home && hypot(car.rig.x - base.x, car.rig.y - base.y) < BASE_RADIUS) {
         car.score += 1
         car.carryDamage = 0
@@ -1530,8 +1645,8 @@ function runFlags(state: State): void {
     }
     for (const car of state.cars) {
       if (!car.alive || hypot(car.rig.x - flag.x, car.rig.y - flag.y) >= FLAG_REACH) continue
-      if (car.seat === flag.seat) {
-        // Your own flag, dropped: touching it sends it home.
+      if (teamOf(state, car.seat) === flag.seat) {
+        // Your own side's flag, dropped: touching it sends it home.
         if (flag.home) continue
         sendHome(state, flag)
         state.events.push({ type: 'flag', seat: car.seat, flag: flag.seat, action: 'returned', x: car.rig.x, y: car.rig.y })
@@ -1552,13 +1667,16 @@ function runFlags(state: State): void {
 function runPads(state: State): void {
   const need = Math.max(1, Math.round(state.rules.captureSeconds * TPS))
   state.pads.forEach((pad, index) => {
+    // The side parked on it, and how many sides are: teammates together count once.
     let on = -1
     let count = 0
     for (const car of state.cars) {
       if (!car.alive) continue
       if (hypot(car.rig.x - pad.x, car.rig.y - pad.y) >= PAD_RADIUS) continue
       if (hypot(car.rig.vx, car.rig.vy) >= PARK_SPEED) continue
-      on = car.seat
+      const side = teamOf(state, car.seat)
+      if (side === on) continue
+      on = side
       count += 1
     }
     if (count === 1 && pad.owner !== on) {
@@ -1584,6 +1702,7 @@ function runPads(state: State): void {
       if (pad.progress === 0) pad.by = -1
     }
   })
+  // A held pad scores for its side, kept on the side's first car (seat 0 is red, 1 blue).
   for (const pad of state.pads) {
     if (pad.owner < 0) continue
     const car = state.cars[pad.owner]!
@@ -1613,11 +1732,12 @@ export interface Objective {
  */
 export function objectiveFor(state: State, seat: number): Objective | null {
   const car = state.cars[seat]
-  const foe = state.cars[1 - seat]
+  const foe = nearestFoe(state, seat)
   if (!car) return null
   const { x, y } = car.rig
   const far = (px: number, py: number) => hypot(px - x, py - y)
-  const home = state.world.bases[seat]!
+  const side = teamOf(state, seat)
+  const home = state.world.bases[side % state.world.bases.length]!
   // Low on gas, in any mode, the nearest can comes first: a dry car scores nothing.
   if (car.alive && car.fuel <= LOW_FUEL) {
     let best: Objective | null = null
@@ -1660,15 +1780,27 @@ export function objectiveFor(state: State, seat: number): Objective | null {
       }
       if (car.towing > 0 && (!crate || crateD > 900)) return { x: home.x, y: home.y, park: false, what: 'home' }
       if (crate) return { x: crate.x, y: crate.y, park: false, what: 'crate' }
-      if (foe && foe.alive && foe.towing > 0) return { x: foe.rig.x, y: foe.rig.y, park: false, what: 'car' }
+      // Nothing loose: go after the nearest car towing something away.
+      let tower: Car | undefined
+      let towerD = Infinity
+      for (const other of state.cars) {
+        if (!other.alive || other.towing === 0 || sameSide(state, other.seat, seat)) continue
+        const d = far(other.rig.x, other.rig.y)
+        if (d < towerD) {
+          towerD = d
+          tower = other
+        }
+      }
+      if (tower) return { x: tower.rig.x, y: tower.rig.y, park: false, what: 'car' }
       return null
     }
     case 'flag': {
-      const mine = state.flags[seat]
-      const theirs = state.flags[1 - seat]
+      const mine = state.flags[side]
+      const theirs = state.flags[1 - side]
       if (!mine || !theirs) return null
       if (theirs.carrier === seat) return { x: home.x, y: home.y, park: false, what: 'home' }
-      if (mine.carrier >= 0 && foe) return { x: foe.rig.x, y: foe.rig.y, park: false, what: 'car' }
+      const thief = mine.carrier >= 0 ? state.cars[mine.carrier] : undefined
+      if (thief) return { x: thief.rig.x, y: thief.rig.y, park: false, what: 'car' }
       if (!mine.home) return { x: mine.x, y: mine.y, park: false, what: 'flag' }
       if (theirs.carrier < 0) return { x: theirs.x, y: theirs.y, park: false, what: 'flag' }
       return null
@@ -1677,9 +1809,9 @@ export function objectiveFor(state: State, seat: number): Objective | null {
       let best: Objective | null = null
       let bestD = Infinity
       for (const pad of state.pads) {
-        if (pad.owner === seat) continue
+        if (pad.owner === side) continue
         // A pad already part-taken is worth finishing.
-        const d = far(pad.x, pad.y) * (pad.by === seat ? 0.5 : 1)
+        const d = far(pad.x, pad.y) * (pad.by === side ? 0.5 : 1)
         if (d < bestD) {
           bestD = d
           best = { x: pad.x, y: pad.y, park: true, what: 'pad' }
@@ -1721,18 +1853,23 @@ function settleDeaths(state: State): void {
 
 function respawnCar(state: State, car: Car): void {
   const { world, rules } = state
-  const other = state.cars.find((c) => c.seat !== car.seat)
-  // The starting spot farthest from the other car.
+  // The starting spot whose nearest car on another side is farthest off.
   let best = world.spawns[car.seat % world.spawns.length]!
   let bestDistance = -1
   for (const spawn of world.spawns) {
-    const d = other && other.alive ? hypot(spawn.x - other.rig.x, spawn.y - other.rig.y) : 0
+    let d = Infinity
+    for (const other of state.cars) {
+      if (!other.alive || sameSide(state, other.seat, car.seat)) continue
+      d = Math.min(d, hypot(spawn.x - other.rig.x, spawn.y - other.rig.y))
+    }
+    if (d === Infinity) d = 0
     if (d > bestDistance) {
       bestDistance = d
       best = spawn
     }
   }
-  seatRacingCar(car.rig, best.x, best.y, (best.angle * Math.PI) / 180)
+  const place = startPlace(state, best, car.seat)
+  seatRacingCar(car.rig, place.x, place.y, (best.angle * Math.PI) / 180)
   car.alive = true
   car.hp = rules.maxHealth
   car.fuel = Math.max(car.fuel, rules.respawnFuel)
@@ -1757,20 +1894,27 @@ export function scoreOf(state: State, car: Car): number {
   return state.mode === 'deathmatch' ? car.kills : car.score
 }
 
+/** The side alone in front, or -1 when the best are level. */
 function leader(state: State): number {
-  const [a, b] = state.cars
-  if (!a || !b) return -1
-  const sa = scoreOf(state, a)
-  const sb = scoreOf(state, b)
-  if (sa === sb) return -1
-  return sa > sb ? a.seat : b.seat
+  let best = -1
+  let bestScore = -Infinity
+  let level = false
+  for (let side = 0; side < sideCount(state); side += 1) {
+    const score = sideScore(state, side)
+    if (score > bestScore) {
+      bestScore = score
+      best = side
+      level = false
+    } else if (score === bestScore) level = true
+  }
+  return level ? -1 : best
 }
 
 function checkWin(state: State): void {
   if (state.over) return
   const target = modeInfo(state.mode).target(state.rules)
-  for (const car of state.cars) {
-    if (scoreOf(state, car) >= target) return finish(state, car.seat)
+  for (let side = 0; side < sideCount(state); side += 1) {
+    if (sideScore(state, side) >= target) return finish(state, side)
   }
   if (state.overtime) {
     const ahead = leader(state)
@@ -1778,10 +1922,11 @@ function checkWin(state: State): void {
   }
 }
 
-function finish(state: State, seat: number): void {
+/** `side` is the winning side: a seat in a free-for-all, red (0) or blue (1) in a team mode. */
+function finish(state: State, side: number): void {
   state.over = true
-  state.winner = seat
-  state.events.push({ type: 'won', seat })
+  state.winner = side
+  state.events.push({ type: 'won', seat: side })
 }
 
 function runClock(state: State): void {

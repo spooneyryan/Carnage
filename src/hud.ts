@@ -4,7 +4,7 @@
 
 import { mountHud, normalizeHud, type HudDefinition } from '@ccllc/arcade/hud'
 import { PICKUP_LABELS } from './render/art.js'
-import { LOW_FUEL, TPS, carriedFlag, modeInfo, scoreOf, type Car, type State } from './sim/index.js'
+import { LOW_FUEL, TPS, carriedFlag, modeInfo, sameSide, scoreOf, sideCount, sideScore, teamOf, type Car, type State } from './sim/index.js'
 
 function carnageHud(seat: number): HudDefinition {
   const accent = seat === 0 ? '#ff6a5a' : '#5aa8ff'
@@ -53,15 +53,17 @@ function goalLine(state: State, seat: number): string {
   const car = state.cars[seat]!
   switch (state.mode) {
     case 'collect': {
-      const foe = state.cars[1 - seat]!
-      return foe.score > 0 ? `Wreck them: they spill ${state.rules.collectDrop}% of their ${foe.score}` : 'Grab the tokens'
+      // The richest car on another side: the one worth wrecking.
+      let foe: Car | undefined
+      for (const other of state.cars) if (!sameSide(state, other.seat, seat) && (!foe || other.score > foe.score)) foe = other
+      return foe && foe.score > 0 ? `Wreck them: they spill ${state.rules.collectDrop}% of their ${foe.score}` : 'Grab the tokens'
     }
     case 'haul':
       if (car.towing >= state.rules.maxTow) return `Towing ${car.towing}, all you can: take them home`
       if (car.towing > 0) return `Towing ${car.towing} · take them home, or hitch another`
       return 'Drive over a crate to hitch it, then tow it home'
     case 'flag': {
-      const mine = state.flags[seat]
+      const mine = state.flags[teamOf(state, seat)]
       if (!mine) return ''
       if (carriedFlag(state, seat)) return mine.home ? 'You have their flag! Take it home' : 'Their flag! Yours is out: get it back to score'
       if (mine.carrier >= 0) return 'They have your flag! Wreck them'
@@ -69,8 +71,9 @@ function goalLine(state: State, seat: number): string {
       return 'Take their flag back to your base'
     }
     case 'bases': {
-      const held = state.pads.filter((pad) => pad.owner === seat).length
-      const taking = state.pads.find((pad) => pad.by === seat && pad.progress > 0)
+      const side = teamOf(state, seat)
+      const held = state.pads.filter((pad) => pad.owner === side).length
+      const taking = state.pads.find((pad) => pad.by === side && pad.progress > 0)
       if (taking) {
         const need = Math.max(1, state.rules.captureSeconds * TPS)
         return `Taking the pad · ${Math.min(99, Math.floor((taking.progress / need) * 100))}%`
@@ -80,6 +83,28 @@ function goalLine(state: State, seat: number): string {
     default:
       return ''
   }
+}
+
+/**
+ * The score in one line. Two cars: this one's against the other's. More, in
+ * a team mode: this side's against the other side's. More, every car for
+ * itself: this car's against the best of the rest.
+ */
+function scoreLine(state: State, seat: number, foeName: string): string {
+  const info = modeInfo(state.mode)
+  const to = `to ${info.target(state.rules)}`
+  const car = state.cars[seat]!
+  if (state.cars.length === 2) {
+    const foe = state.cars[1 - seat]!
+    return foeName
+      ? `${info.unit} · You ${scoreOf(state, car)} – ${scoreOf(state, foe)} ${foeName} · ${to}`
+      : `${info.unit} ${scoreOf(state, car)} – ${scoreOf(state, foe)} · ${to}`
+  }
+  const side = teamOf(state, seat)
+  if (sideCount(state) === 2) return `${info.unit} · Your side ${sideScore(state, side)} – ${sideScore(state, 1 - side)} · ${to}`
+  let best = 0
+  for (const other of state.cars) if (other.seat !== seat) best = Math.max(best, scoreOf(state, other))
+  return `${info.unit} · You ${scoreOf(state, car)} · best of the rest ${best} · ${to}`
 }
 
 export interface ViewHud {
@@ -108,7 +133,7 @@ export function createViewHud(parent: HTMLElement, seat: number): ViewHud {
       if (tank && tank.fuel > LOW_FUEL) lowSince[seat] = -1
       else if (tank && tank.fuel > 0 && lowSince[seat]! < 0) lowSince[seat] = state.tick
       const car = state.cars[seat]
-      const foe = state.cars[1 - seat]
+      const foe = state.cars.find((other) => other.seat !== seat)
       if (!car || !foe) return
       const seconds = car.modTicks / TPS
       const gun = car.mod === 'none' ? 'Machine gun' : `${PICKUP_LABELS[car.mod]} ${Math.ceil(seconds)}s`
@@ -127,9 +152,7 @@ export function createViewHud(parent: HTMLElement, seat: number): ViewHud {
       view.update({
         armour: { value: Math.max(0, car.hp), max: state.rules.maxHealth },
         fuel: { value: car.fuel, max: 100 },
-        score: foeName
-          ? `${info.unit} · You ${scoreOf(state, car)} – ${scoreOf(state, foe)} ${foeName} · to ${info.target(state.rules)}`
-          : `${info.unit} ${scoreOf(state, car)} – ${scoreOf(state, foe)} · to ${info.target(state.rules)}`,
+        score: scoreLine(state, seat, foeName),
         goal: fuelLine(car) ?? goalLine(state, seat),
         clock: state.clock >= 0 ? state.clock / TPS : null,
         gun,

@@ -7,8 +7,14 @@ import { drawSpriteAsset } from '@ccllc/studio/render'
 import type { SpriteAsset } from '@ccllc/arcade/sprite'
 import type { Car, PickupKind } from '../sim/index.js'
 
-export const LIVERIES = ['#e0453a', '#3a8ee0'] as const
-export const LIVERY_DARK = ['#8e221b', '#1d4f86'] as const
+/**
+ * A colour for each side: red and blue first (the two players, and the two
+ * teams of a team mode), then one for each further car in a free-for-all.
+ */
+export const LIVERIES = ['#e0453a', '#3a8ee0', '#45b24c', '#e8c23a', '#a35ee0', '#e8730f'] as const
+export const LIVERY_DARK = ['#8e221b', '#1d4f86', '#1f6526', '#8c7114', '#5a2a8c', '#8a400a'] as const
+/** What each colour is called, for the results and the score line. */
+export const LIVERY_NAMES = ['Red', 'Blue', 'Green', 'Yellow', 'Purple', 'Orange'] as const
 
 function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
   ctx.beginPath()
@@ -90,8 +96,8 @@ export const CAR_EXTENT = 72
 
 /** The built-in buggy, nose along +x: what a car with no art of its own looks like. */
 export function drawBuggy(ctx: CanvasRenderingContext2D, seat: number, steer = 0, brake = false): void {
-  const livery = LIVERIES[seat % 2]!
-  const dark = LIVERY_DARK[seat % 2]!
+  const livery = LIVERIES[seat % LIVERIES.length]!
+  const dark = LIVERY_DARK[seat % LIVERIES.length]!
   // Wheels, the front pair turned with the steering.
   ctx.fillStyle = '#151515'
   for (const wy of [-18, 18]) ctx.fillRect(-25, wy - 5, 16, 10)
@@ -408,7 +414,7 @@ export function drawMine(ctx: CanvasRenderingContext2D, armed: boolean, time: nu
     ctx.stroke()
   }
   const on = !armed || Math.floor(time * 3) % 2 === 0
-  ctx.fillStyle = armed ? (on ? (owner >= 0 ? LIVERIES[owner % 2]! : '#ff8c3c') : '#552') : '#777'
+  ctx.fillStyle = armed ? (on ? (owner >= 0 ? LIVERIES[owner % LIVERIES.length]! : '#ff8c3c') : '#552') : '#777'
   ctx.beginPath()
   ctx.arc(0, 0, 4, 0, Math.PI * 2)
   ctx.fill()
@@ -432,7 +438,7 @@ export function drawCrate(ctx: CanvasRenderingContext2D, carrier: number): void 
   ctx.lineTo(-18, 18)
   ctx.stroke()
   if (carrier >= 0) {
-    ctx.strokeStyle = LIVERIES[carrier % 2]!
+    ctx.strokeStyle = LIVERIES[carrier % LIVERIES.length]!
     ctx.lineWidth = 3
     ctx.strokeRect(-22, -22, 44, 44)
   }
@@ -452,8 +458,8 @@ export function drawFlag(ctx: CanvasRenderingContext2D, seat: number, time: numb
   ctx.moveTo(0, 0)
   ctx.lineTo(0, -58)
   ctx.stroke()
-  ctx.fillStyle = LIVERIES[seat % 2]!
-  ctx.strokeStyle = LIVERY_DARK[seat % 2]!
+  ctx.fillStyle = LIVERIES[seat % LIVERIES.length]!
+  ctx.strokeStyle = LIVERY_DARK[seat % LIVERIES.length]!
   ctx.lineWidth = 2
   ctx.beginPath()
   ctx.moveTo(0, -58)
@@ -467,7 +473,7 @@ export function drawFlag(ctx: CanvasRenderingContext2D, seat: number, time: numb
 
 /** A side's base: a ring on the ground in its colour, `radius` across. */
 export function drawBase(ctx: CanvasRenderingContext2D, seat: number, radius: number, time: number, label: string): void {
-  const colour = LIVERIES[seat % 2]!
+  const colour = LIVERIES[seat % LIVERIES.length]!
   ctx.save()
   ctx.globalAlpha = 0.16
   ctx.fillStyle = colour
@@ -494,7 +500,7 @@ export function drawBase(ctx: CanvasRenderingContext2D, seat: number, radius: nu
 
 /** A control pad: grey or its holder's colour, with an arc for how far someone is through taking it. */
 export function drawPad(ctx: CanvasRenderingContext2D, owner: number, by: number, share: number, radius: number, time: number): void {
-  const colour = owner >= 0 ? LIVERIES[owner % 2]! : '#9c968c'
+  const colour = owner >= 0 ? LIVERIES[owner % LIVERIES.length]! : '#9c968c'
   ctx.save()
   ctx.globalAlpha = owner >= 0 ? 0.35 : 0.22
   ctx.fillStyle = colour
@@ -519,7 +525,7 @@ export function drawPad(ctx: CanvasRenderingContext2D, owner: number, by: number
   ctx.fill()
   ctx.globalAlpha = 1
   if (by >= 0 && share > 0) {
-    ctx.strokeStyle = LIVERIES[by % 2]!
+    ctx.strokeStyle = LIVERIES[by % LIVERIES.length]!
     ctx.lineWidth = 10
     ctx.lineCap = 'butt'
     ctx.beginPath()

@@ -9,7 +9,7 @@
 // the pairing token: two builds that disagree about the rules refuse to pair
 // rather than desync.
 
-export const RULES_VERSION = 5
+export const RULES_VERSION = 6
 
 export interface RuleSpec {
   key: keyof Rules
@@ -129,7 +129,7 @@ export const RULE_SPECS: readonly RuleSpec[] = [
   { key: 'empSeconds', label: 'An EMP stalls for', group: 'Weapons', min: 0.5, max: 5, step: 0.5, default: 1.5, unit: 's' },
   { key: 'empRadius', label: 'EMP reach', group: 'Weapons', min: 150, max: 1000, step: 25, default: 450, unit: 'px' },
 
-  { key: 'carSpeed', label: 'Car top speed', group: 'Cars', min: 0.5, max: 2, step: 0.05, default: 1, unit: '×' },
+  { key: 'carSpeed', label: 'Car top speed', group: 'Cars', min: 0.5, max: 3, step: 0.05, default: 1, unit: '×' },
   { key: 'carGrip', label: 'Car grip', group: 'Cars', min: 0.4, max: 2, step: 0.05, default: 1, unit: '×' },
 
   { key: 'collectToWin', label: 'Tokens to win', group: 'Collect', min: 3, max: 50, step: 1, default: 10 },
