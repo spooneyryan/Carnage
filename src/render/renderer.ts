@@ -11,7 +11,7 @@
 
 import { createViewCamera, type ViewCamera } from '@ccllc/arcade/render'
 import type { SpriteAsset } from '@ccllc/arcade/sprite'
-import { BASE_RADIUS, PAD_RADIUS, TILE, TPS, objectiveFor, sameSide, teamOf, type Car, type GameEvent, type Objective, type PickupKind, type State } from '../sim/index.js'
+import { BASE_RADIUS, PAD_RADIUS, TILE, TPS, maxHp, objectiveFor, sameSide, teamOf, type Car, type GameEvent, type Objective, type PickupKind, type State } from '../sim/index.js'
 import type { Workshop } from '../store.js'
 import { LIVERIES, PICKUP_LABELS, drawBase, drawCar, drawCrate, drawFlag, drawMine, drawPad, drawPickup } from './art.js'
 
@@ -373,7 +373,7 @@ export function createRenderer(): Renderer {
         const rig = car.rig
         const c = Math.cos(rig.heading)
         const s = Math.sin(rig.heading)
-        const share = car.hp / state.rules.maxHealth
+        const share = car.hp / maxHp(state, car)
         if (share < 0.45 && Math.random() < dt * (share < 0.2 ? 40 : 14)) effects.puff(rig.x + c * 14, rig.y + s * 14, 'smoke', 0, 0, 7)
         if (share < 0.2 && Math.random() < dt * 25) effects.puff(rig.x + c * 14, rig.y + s * 14, 'fire', 0, 0, 5)
         if (car.throttle > 0 && Math.random() < dt * 10) effects.puff(rig.x - c * 36, rig.y - s * 36, 'smoke', -c * 40, -s * 40, 4)
@@ -570,6 +570,7 @@ export function createRenderer(): Renderer {
           ctx.rotate(p.heading)
           drawCar(ctx, {
             seat: teamOf(state, car.seat),
+            model: car.model,
             steer: car.rig.steer,
             mod: car.mod,
             nitro: car.nitroTicks > 0,
@@ -596,11 +597,29 @@ export function createRenderer(): Renderer {
           const by = bullet.y - bullet.vy * (1 - alpha) / 60
           if (!visible(bx, by, 40)) continue
           const speed = Math.hypot(bullet.vx, bullet.vy) || 1
+          if (bullet.size > 1.5) {
+            // A cannon shell: a dark slug in a hot glow, with a short smoky tail.
+            ctx.strokeStyle = 'rgba(255,170,80,0.45)'
+            ctx.lineWidth = 3 * bullet.size
+            ctx.beginPath()
+            ctx.moveTo(bx, by)
+            ctx.lineTo(bx - (bullet.vx / speed) * 26, by - (bullet.vy / speed) * 26)
+            ctx.stroke()
+            ctx.fillStyle = '#ffcf7a'
+            ctx.beginPath()
+            ctx.arc(bx, by, 3.2 * bullet.size, 0, Math.PI * 2)
+            ctx.fill()
+            ctx.fillStyle = '#3a3027'
+            ctx.beginPath()
+            ctx.arc(bx, by, 2 * bullet.size, 0, Math.PI * 2)
+            ctx.fill()
+            continue
+          }
           ctx.strokeStyle = bullet.owner === 0 ? '#ffd2a0' : '#bfe4ff'
-          ctx.lineWidth = 4
+          ctx.lineWidth = 4 * bullet.size
           ctx.beginPath()
           ctx.moveTo(bx, by)
-          ctx.lineTo(bx - (bullet.vx / speed) * 18, by - (bullet.vy / speed) * 18)
+          ctx.lineTo(bx - (bullet.vx / speed) * 18 * bullet.size, by - (bullet.vy / speed) * 18 * bullet.size)
           ctx.stroke()
         }
         for (const missile of state.missiles) {

@@ -227,3 +227,28 @@ table.keys td { padding: 3px 4px; }
   border-radius: 8px;
   background: var(--panel);
 }
+
+/* -- the garage ---------------------------------------------------------------- */
+
+.garage-seats { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; }
+.garage-seat {
+  padding: 14px 16px 6px;
+  border: 1px solid var(--edge);
+  border-top: 4px solid var(--livery);
+  border-radius: var(--radius);
+  background: rgba(0, 0, 0, 0.18);
+}
+.garage-seat h3 { margin: 0 0 10px; color: var(--ink); justify-content: space-between; }
+.garage-who { font-size: 12px; color: var(--muted); letter-spacing: 0.06em; }
+.garage-car { display: block; width: 100%; height: auto; aspect-ratio: 360 / 190; border-radius: 8px; }
+.garage-nav { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; }
+.garage-nav .picker-arrow { position: static; flex: none; width: 48px; height: 40px; border-radius: 8px; }
+.garage-nav .picker-arrow:focus-visible { outline: 2px solid var(--accent); }
+.garage-name { font-size: 24px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; }
+.garage-gun { margin: 4px 0 10px; text-align: center; color: var(--accent); font-size: 14px; text-transform: uppercase; letter-spacing: 0.08em; }
+.garage-stats { display: grid; gap: 6px; }
+.garage-stat { display: grid; grid-template-columns: 88px 1fr; align-items: center; font-size: 14px; }
+.garage-pips { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
+.garage-pips i { height: 10px; border-radius: 3px; background: rgba(255, 255, 255, 0.09); }
+.garage-pips i.on { background: var(--livery); box-shadow: 0 0 6px color-mix(in srgb, var(--livery) 50%, transparent); }
+.garage-blurb { min-height: 3em; margin: 12px 0 8px; }

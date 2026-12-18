@@ -9,7 +9,8 @@
 import { PIT, TILE, tileAt, type ArenaWorld } from './sim/arena.js'
 import { pack, type Input } from './sim/input.js'
 import { distanceField, routeMap, waypoint } from './route.js'
-import { PAD_RADIUS, nearestFoe, objectiveFor, type Car, type State } from './sim/sim.js'
+import { CAR_SPEC, PAD_RADIUS, maxHp, nearestFoe, objectiveFor, tuneOf, type Car, type State } from './sim/sim.js'
+import { GUN_STYLES, modelOf } from './sim/cars.js'
 
 export interface Bot {
   input(state: State): Input
@@ -86,6 +87,8 @@ export function createBot(seat: number, skill = 1): Bot {
       const { world, rules } = state
       const rig = me.rig
       const speed = Math.hypot(rig.vx, rig.vy)
+      // Its own gun's bullets: a cannon shell is slower to arrive, so it leads more.
+      const bulletSpeed = rules.gunSpeed * GUN_STYLES[modelOf(me.model).gun].speed
 
       // What it wants most: fuel when low, repairs when hurt, a weapon when
       // it has none and one is near, and otherwise the other car.
@@ -105,7 +108,7 @@ export function createBot(seat: number, skill = 1): Bot {
       let goal: { x: number; y: number } | null = null
       // The arena is big and a dry tank is the end of a car: refuel early.
       if (me.fuel < 50) goal = nearest(['gas'], Infinity)
-      if (!goal && me.hp < rules.maxHealth * 0.4) goal = nearest(['repair'], 2500)
+      if (!goal && me.hp < maxHp(state, me) * 0.4) goal = nearest(['repair'], 2500)
       const foeD = foe && foe.alive ? Math.hypot(foe.rig.x - rig.x, foe.rig.y - rig.y) : Infinity
       // The mode's goal, unless the other car is close enough to fight
       // first. A car on its way home with a load keeps going.
@@ -127,7 +130,7 @@ export function createBot(seat: number, skill = 1): Bot {
       }
       if (!goal && me.special === 'none' && foeD > 700) goal = nearest(['oil', 'bomb', 'mine', 'missile', 'nitro', 'emp', 'spread', 'reverse', 'flame', 'shield'], 1600)
       // A fight: close in on its lead when the way is clear, so the gun is already on it.
-      if (!goal && foe && foe.alive) goal = foeD < 1100 && lineClear(world, rig.x, rig.y, foe.rig.x, foe.rig.y) ? openOr(world, leadPoint(me, foe.rig.x, foe.rig.y, foe.rig.vx, foe.rig.vy, rules.gunSpeed), foe.rig) : foe.rig
+      if (!goal && foe && foe.alive) goal = foeD < 1100 && lineClear(world, rig.x, rig.y, foe.rig.x, foe.rig.y) ? openOr(world, leadPoint(me, foe.rig.x, foe.rig.y, foe.rig.vx, foe.rig.vy, bulletSpeed), foe.rig) : foe.rig
       if (!goal) goal = nearest(['gas', 'repair', 'spread', 'reverse', 'flame', 'oil', 'bomb', 'mine', 'missile', 'nitro', 'emp', 'shield'], Infinity)
       if (!goal) {
         wander += 1
@@ -148,10 +151,12 @@ export function createBot(seat: number, skill = 1): Bot {
       if (way) want = Math.atan2(way.y - rig.y, way.x - rig.x)
       // Look ahead and lean away from rock and pits: all of the steering
       // with no route, and a last word close to a wall with one.
-      const ahead = clearance(world, me, rig.heading, 220)
-      if (ahead < (way ? 100 : 220)) {
-        const left = clearance(world, me, rig.heading - 0.6, 220)
-        const right = clearance(world, me, rig.heading + 0.6, 220)
+      // A faster car looks further ahead for walls: it is on them sooner.
+      const look = Math.round(220 * Math.max(1, tuneOf(state, me).topSpeed / (CAR_SPEC.topSpeed * rules.carSpeed)))
+      const ahead = clearance(world, me, rig.heading, look)
+      if (ahead < (way ? 100 : look)) {
+        const left = clearance(world, me, rig.heading - 0.6, look)
+        const right = clearance(world, me, rig.heading + 0.6, look)
         want = rig.heading + (right >= left ? 0.9 : -0.9)
       }
       const turn = wrap(want - rig.heading)
@@ -176,7 +181,7 @@ export function createBot(seat: number, skill = 1): Bot {
       // Shoot where a target will be, and only with a clear line to it.
       const shootAt = (x: number, y: number, vx: number, vy: number, range: number): boolean => {
         if (Math.hypot(x - rig.x, y - rig.y) > range) return false
-        const at = leadPoint(me, x, y, vx, vy, rules.gunSpeed)
+        const at = leadPoint(me, x, y, vx, vy, bulletSpeed)
         if (!lineClear(world, rig.x, rig.y, at.x, at.y)) return false
         const off = wrap(Math.atan2(at.y - rig.y, at.x - rig.x) - rig.heading)
         if (me.mod === 'reverse' && Math.abs(off) > Math.PI - tolerance) return true

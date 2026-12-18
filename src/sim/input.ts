@@ -84,5 +84,13 @@ export function nameBits(name: string, tick: number): Input {
   return nameCodeOk(code) ? code * (1 << NAME_SHIFT) : 0
 }
 
+/**
+ * The bits that carry this player's car model, on the tick after the name:
+ * the model's index plus one, so no code means no choice.
+ */
+export function modelBits(model: number, tick: number): Input {
+  return tick === NAME_LENGTH && model >= 0 ? (model + 1) * (1 << NAME_SHIFT) : 0
+}
+
 /** The letter an input carries, or 0 for none. */
 export const nameCodeOf = (input: Input): number => Math.floor(input / (1 << NAME_SHIFT)) & NAME_MASK

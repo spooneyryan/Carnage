@@ -158,7 +158,8 @@ test('six computer cars play every mode to the end without trouble', () => {
     const state = buildMatch(9, normalizeSetup({ mode, cars: 6, rules: { killsToWin: 4, timeLimit: 3 } }))
     const bots = state.cars.map((car) => createBot(car.seat))
     let t = 0
-    for (; t < 200 * TPS && !state.over; t += 1) {
+    // Three minutes, then sudden death if level: allow it time to settle.
+    for (; t < 420 * TPS && !state.over; t += 1) {
       step(state, bots.map((bot) => bot.input(state)))
       drainEvents(state)
     }

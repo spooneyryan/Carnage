@@ -1,11 +1,11 @@
-// The built-in art: the buggy and the pickup icons, drawn with paths so they
+// The built-in art: the seven car models and the pickup icons, drawn with paths so they
 // look right at any zoom. Any of it can be replaced in the workshop with a
 // sprite of your own (drawn through `@ccllc/studio/render`, which carries no
 // React); what is here is what shows when nothing has been.
 
 import { drawSpriteAsset } from '@ccllc/studio/render'
 import type { SpriteAsset } from '@ccllc/arcade/sprite'
-import type { Car, PickupKind } from '../sim/index.js'
+import { modelOf, type Car, type GunStyle, type PickupKind } from '../sim/index.js'
 
 /**
  * A colour for each side: red and blue first (the two players, and the two
@@ -28,6 +28,8 @@ function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
 
 export interface CarLook {
   seat: number
+  /** Which of CAR_MODELS: its body, its size and its gun. The Buggy when left out. */
+  model?: number
   steer: number
   mod: Car['mod']
   nitro: boolean
@@ -38,76 +40,162 @@ export interface CarLook {
 }
 
 /**
- * One car at the origin, nose along +x, 68 by 36. Sprites face east too:
- * the workshop says so, and draws its preview the same way.
+ * One car at the origin, nose along +x, as long and wide as its model (the
+ * Buggy is 68 by 36). Sprites face east too: the workshop says so, and draws
+ * its preview the same way; a painted car is stretched to the model's length.
  */
 export function drawCar(ctx: CanvasRenderingContext2D, look: CarLook): void {
+  const model = modelOf(look.model ?? 0)
+  const half = model.length / 2
+  const side = model.width / 2
   // Shadow.
   ctx.fillStyle = 'rgba(0,0,0,0.35)'
-  roundRect(ctx, -32, -15, 70, 38, 9)
+  roundRect(ctx, -half + 2, -side + 3, model.length + 2, model.width + 2, 9)
   ctx.fill()
 
   if (look.nitro) {
     const flicker = 0.75 + Math.random() * 0.5
-    const g = ctx.createLinearGradient(-34, 0, -34 - 40 * flicker, 0)
+    const g = ctx.createLinearGradient(-half, 0, -half - 40 * flicker, 0)
     g.addColorStop(0, 'rgba(120,200,255,0.95)')
     g.addColorStop(0.5, 'rgba(255,160,40,0.8)')
     g.addColorStop(1, 'rgba(255,80,0,0)')
     ctx.fillStyle = g
     ctx.beginPath()
-    ctx.moveTo(-32, -8)
-    ctx.lineTo(-34 - 44 * flicker, 0)
-    ctx.lineTo(-32, 8)
+    ctx.moveTo(-half + 2, -8)
+    ctx.lineTo(-half - 44 * flicker, 0)
+    ctx.lineTo(-half + 2, 8)
     ctx.closePath()
     ctx.fill()
   }
 
-  const drawn = look.sprite ? drawSpriteAsset(ctx, look.sprite, CAR_EXTENT) : false
-  if (!drawn) drawBuggy(ctx, look.seat, look.steer, look.brake)
+  const drawn = look.sprite ? drawSpriteAsset(ctx, look.sprite, CAR_EXTENT * (model.length / CAR_SPEC_LENGTH)) : false
+  if (!drawn) drawModel(ctx, look.model ?? 0, look.seat, look.steer, look.brake)
 
-  // The gun on the bonnet: one barrel, three for spread, one aft for reverse.
-  ctx.fillStyle = '#2b2b2b'
-  ctx.fillRect(10, -5, 12, 10)
-  ctx.fillStyle = '#9aa3ab'
+  // The gun on the bonnet: its own, or three barrels for spread, one aft for reverse.
+  const mount = half - 24
   if (look.mod === 'spread') {
+    ctx.fillStyle = '#2b2b2b'
+    ctx.fillRect(mount, -5, 12, 10)
+    ctx.fillStyle = '#9aa3ab'
     for (const a of [-0.26, 0, 0.26]) {
       ctx.save()
-      ctx.translate(18, 0)
+      ctx.translate(mount + 8, 0)
       ctx.rotate(a)
       ctx.fillRect(0, -1.5, 20, 3)
       ctx.restore()
     }
   } else {
-    ctx.fillRect(18, -2, 22, 4)
+    drawGun(ctx, model.gun, mount, look.time)
   }
-  if (look.mod === 'reverse') ctx.fillRect(-40, -2, 18, 4)
+  if (look.mod === 'reverse') {
+    ctx.fillStyle = '#9aa3ab'
+    ctx.fillRect(-half - 6, -2, 18, 4)
+  }
 
   if (look.shield) {
     ctx.strokeStyle = `rgba(140,220,255,${0.5 + 0.3 * Math.sin(look.time * 18)})`
     ctx.lineWidth = 3
     ctx.beginPath()
-    ctx.ellipse(0, 0, 46, 32, 0, 0, Math.PI * 2)
+    ctx.ellipse(0, 0, half + 12, side + 14, 0, 0, Math.PI * 2)
     ctx.stroke()
   }
 }
 
-/** How long a car sprite is drawn, nose to tail, in world pixels. */
+/** A gun on its mount, barrel forward from `x`. */
+function drawGun(ctx: CanvasRenderingContext2D, style: GunStyle, x: number, time: number): void {
+  if (style === 'cannon') {
+    // A turret and a fat barrel with a muzzle brake.
+    ctx.fillStyle = '#26292d'
+    ctx.beginPath()
+    ctx.arc(x + 4, 0, 10, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.fillStyle = '#6f7880'
+    ctx.fillRect(x + 8, -4, 28, 8)
+    ctx.fillStyle = '#4a5157'
+    ctx.fillRect(x + 32, -6, 7, 12)
+    ctx.fillStyle = '#9aa3ab'
+    ctx.beginPath()
+    ctx.arc(x + 4, 0, 4, 0, Math.PI * 2)
+    ctx.fill()
+    return
+  }
+  if (style === 'rapid') {
+    // A rotary: three barrels in a cluster, the middle one flickering round.
+    ctx.fillStyle = '#2b2b2b'
+    ctx.fillRect(x - 2, -7, 16, 14)
+    ctx.fillStyle = '#9aa3ab'
+    const turn = Math.floor(time * 30) % 3
+    for (let i = 0; i < 3; i += 1) {
+      ctx.fillStyle = i === turn ? '#c6ccd2' : '#8a939b'
+      ctx.fillRect(x + 12, -5 + i * 4, 24, 2.4)
+    }
+    ctx.fillStyle = '#3a3f44'
+    ctx.fillRect(x + 22, -6, 3, 12)
+    return
+  }
+  ctx.fillStyle = '#2b2b2b'
+  ctx.fillRect(x, -5, 12, 10)
+  ctx.fillStyle = '#9aa3ab'
+  ctx.fillRect(x + 8, -2, 22, 4)
+}
+
+/** How long a car sprite is drawn, nose to tail, in world pixels, on a Buggy. */
 export const CAR_EXTENT = 72
+const CAR_SPEC_LENGTH = 68
+
+/** A model's built-in body, nose along +x, in a seat's livery, without its gun. */
+export function drawModel(ctx: CanvasRenderingContext2D, model: number, seat: number, steer = 0, brake = false): void {
+  const spec = modelOf(model)
+  const id = spec.id
+  // Each body is drawn at a size of its own; fit it to the model's.
+  const drawn = DRAWN_AT[id]
+  ctx.save()
+  if (drawn) ctx.scale(spec.length / drawn[0], spec.width / drawn[1])
+  drawBody(ctx, id, seat, steer, brake)
+  ctx.restore()
+}
+
+/** Length and width each body below is drawn at, where that is not its model's. */
+const DRAWN_AT: Record<string, [number, number]> = { interceptor: [76, 36], tanker: [84, 40] }
+
+function drawBody(ctx: CanvasRenderingContext2D, id: string, seat: number, steer: number, brake: boolean): void {
+  if (id === 'hornet') drawHornet(ctx, seat, steer, brake)
+  else if (id === 'brute') drawBrute(ctx, seat, steer, brake)
+  else if (id === 'interceptor') drawInterceptor(ctx, seat, steer, brake)
+  else if (id === 'rally') drawRally(ctx, seat, steer, brake)
+  else if (id === 'tanker') drawTanker(ctx, seat, steer, brake)
+  else if (id === 'striker') drawStriker(ctx, seat, steer, brake)
+  else drawBuggy(ctx, seat, steer, brake)
+}
+
+const paint = (seat: number) => ({ livery: LIVERIES[seat % LIVERIES.length]!, dark: LIVERY_DARK[seat % LIVERIES.length]! })
+
+/** Four wheels: the back pair fixed, the front pair turned with the steering. */
+function wheels(ctx: CanvasRenderingContext2D, rearX: number, frontX: number, y: number, long: number, wide: number, steer: number): void {
+  ctx.fillStyle = '#151515'
+  for (const wy of [-y, y]) ctx.fillRect(rearX - long / 2, wy - wide / 2, long, wide)
+  for (const wy of [-y, y]) {
+    ctx.save()
+    ctx.translate(frontX, wy)
+    ctx.rotate(steer)
+    ctx.fillRect(-long / 2, -wide / 2, long, wide)
+    ctx.restore()
+  }
+}
+
+function lights(ctx: CanvasRenderingContext2D, nose: number, tail: number, y: number, brake: boolean): void {
+  ctx.fillStyle = '#fff6c2'
+  ctx.fillRect(nose - 3, -y - 3, 3, 6)
+  ctx.fillRect(nose - 3, y - 3, 3, 6)
+  ctx.fillStyle = brake ? '#ff2a2a' : '#7a1010'
+  ctx.fillRect(tail, -y - 3, 3, 6)
+  ctx.fillRect(tail, y - 3, 3, 6)
+}
 
 /** The built-in buggy, nose along +x: what a car with no art of its own looks like. */
 export function drawBuggy(ctx: CanvasRenderingContext2D, seat: number, steer = 0, brake = false): void {
-  const livery = LIVERIES[seat % LIVERIES.length]!
-  const dark = LIVERY_DARK[seat % LIVERIES.length]!
-  // Wheels, the front pair turned with the steering.
-  ctx.fillStyle = '#151515'
-  for (const wy of [-18, 18]) ctx.fillRect(-25, wy - 5, 16, 10)
-  for (const wy of [-18, 18]) {
-    ctx.save()
-    ctx.translate(17, wy)
-    ctx.rotate(steer)
-    ctx.fillRect(-8, -5, 16, 10)
-    ctx.restore()
-  }
+  const { livery, dark } = paint(seat)
+  wheels(ctx, -17, 17, 18, 16, 10, steer)
   // Body.
   ctx.fillStyle = livery
   roundRect(ctx, -32, -14, 64, 28, 8)
@@ -125,13 +213,227 @@ export function drawBuggy(ctx: CanvasRenderingContext2D, seat: number, steer = 0
   ctx.moveTo(-12, -10)
   ctx.lineTo(8, 10)
   ctx.stroke()
-  // Headlights and tail lights.
+  lights(ctx, 32, -32, 9, brake)
+}
+
+/** A kart: open wheels outside a slim tub, a driver's helmet and a little wing. */
+function drawHornet(ctx: CanvasRenderingContext2D, seat: number, steer: number, brake: boolean): void {
+  const { livery, dark } = paint(seat)
+  wheels(ctx, -15, 15, 13, 13, 7, steer)
+  // Axle bars to the wheels.
+  ctx.fillStyle = '#3b3f44'
+  ctx.fillRect(-16, -12, 3, 24)
+  ctx.fillRect(14, -12, 3, 24)
+  // The tub, pointed at the nose.
+  ctx.fillStyle = livery
+  ctx.beginPath()
+  ctx.moveTo(27, 0)
+  ctx.lineTo(16, -8)
+  ctx.lineTo(-22, -9)
+  ctx.lineTo(-25, -6)
+  ctx.lineTo(-25, 6)
+  ctx.lineTo(-22, 9)
+  ctx.lineTo(16, 8)
+  ctx.closePath()
+  ctx.fill()
+  // Stripe and wing.
+  ctx.fillStyle = dark
+  ctx.fillRect(-24, -2, 48, 4)
+  ctx.fillRect(-27, -13, 5, 26)
+  // The driver.
+  ctx.fillStyle = '#f3f3f3'
+  ctx.beginPath()
+  ctx.arc(-6, 0, 5.5, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.fillStyle = '#1b2633'
+  ctx.fillRect(-3, -3, 3, 6)
+  lights(ctx, 26, -25, 4, brake)
+}
+
+/** An armoured truck: six fat wheels, plated sides, a bull bar and rivets. */
+function drawBrute(ctx: CanvasRenderingContext2D, seat: number, steer: number, brake: boolean): void {
+  const { livery, dark } = paint(seat)
+  ctx.fillStyle = '#151515'
+  for (const wx of [-28, -10]) for (const wy of [-22, 22]) ctx.fillRect(wx - 9, wy - 6, 18, 12)
+  for (const wy of [-22, 22]) {
+    ctx.save()
+    ctx.translate(24, wy)
+    ctx.rotate(steer)
+    ctx.fillRect(-9, -6, 18, 12)
+    ctx.restore()
+  }
+  // Hull, plates and the bar.
+  ctx.fillStyle = dark
+  roundRect(ctx, -41, -20, 82, 40, 5)
+  ctx.fill()
+  ctx.fillStyle = livery
+  roundRect(ctx, -38, -17, 66, 34, 4)
+  ctx.fill()
+  ctx.fillStyle = '#5c6268'
+  ctx.fillRect(36, -19, 5, 38)
+  for (const y of [-12, -4, 4, 12]) ctx.fillRect(41, y - 1.5, 3, 3)
+  // Armour plates down the sides, riveted.
+  ctx.fillStyle = 'rgba(0,0,0,0.22)'
+  for (const x of [-34, -18, -2, 14]) {
+    ctx.fillRect(x, -17, 13, 6)
+    ctx.fillRect(x, 11, 13, 6)
+  }
+  ctx.fillStyle = '#c9ced3'
+  for (const x of [-30, -14, 2, 18]) for (const y of [-14, 14]) ctx.fillRect(x, y - 1, 2, 2)
+  // Cab slit.
+  ctx.fillStyle = '#1b2633'
+  ctx.fillRect(20, -11, 6, 22)
+  lights(ctx, 36, -41, 14, brake)
+}
+
+/** A long wedge: a sharp nose, a bubble canopy, twin stripes and a high wing. */
+function drawInterceptor(ctx: CanvasRenderingContext2D, seat: number, steer: number, brake: boolean): void {
+  const { livery, dark } = paint(seat)
+  wheels(ctx, -22, 20, 17, 17, 9, steer)
+  ctx.fillStyle = livery
+  ctx.beginPath()
+  ctx.moveTo(38, 0)
+  ctx.lineTo(30, -9)
+  ctx.lineTo(4, -15)
+  ctx.lineTo(-34, -15)
+  ctx.lineTo(-37, -11)
+  ctx.lineTo(-37, 11)
+  ctx.lineTo(-34, 15)
+  ctx.lineTo(4, 15)
+  ctx.lineTo(30, 9)
+  ctx.closePath()
+  ctx.fill()
+  // Twin stripes nose to tail.
+  ctx.fillStyle = '#f1f1f1'
+  ctx.fillRect(-36, -5, 70, 3)
+  ctx.fillRect(-36, 2, 70, 3)
+  // Canopy.
+  ctx.fillStyle = '#1b2633'
+  ctx.beginPath()
+  ctx.ellipse(-4, 0, 13, 8, 0, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.fillStyle = 'rgba(160,210,255,0.35)'
+  ctx.beginPath()
+  ctx.ellipse(-1, -2, 7, 3, 0, 0, Math.PI * 2)
+  ctx.fill()
+  // The wing.
+  ctx.fillStyle = dark
+  ctx.fillRect(-40, -17, 6, 34)
+  lights(ctx, 31, -37, 8, brake)
+}
+
+/** A rally hatch: a roof light bar, a door roundel and mud flaps. */
+function drawRally(ctx: CanvasRenderingContext2D, seat: number, steer: number, brake: boolean): void {
+  const { livery, dark } = paint(seat)
+  wheels(ctx, -18, 17, 15, 14, 9, steer)
+  // Mud flaps.
+  ctx.fillStyle = '#2a2a2a'
+  ctx.fillRect(-28, -18, 3, 7)
+  ctx.fillRect(-28, 11, 3, 7)
+  ctx.fillStyle = livery
+  roundRect(ctx, -30, -15, 60, 30, 9)
+  ctx.fill()
+  // Bonnet scoop and a stripe over the roof.
+  ctx.fillStyle = dark
+  ctx.fillRect(12, -6, 12, 12)
+  ctx.fillRect(-30, -15, 6, 30)
+  // Roof.
+  ctx.fillStyle = '#e9ecef'
+  roundRect(ctx, -14, -11, 22, 22, 4)
+  ctx.fill()
+  ctx.fillStyle = '#1b2633'
+  ctx.fillRect(6, -10, 4, 20)
+  // The light bar.
+  ctx.fillStyle = '#2b2b2b'
+  ctx.fillRect(2, -12, 3, 24)
   ctx.fillStyle = '#fff6c2'
-  ctx.fillRect(29, -12, 3, 6)
-  ctx.fillRect(29, 6, 3, 6)
-  ctx.fillStyle = brake ? '#ff2a2a' : '#7a1010'
-  ctx.fillRect(-32, -12, 3, 6)
-  ctx.fillRect(-32, 6, 3, 6)
+  for (const y of [-9, -3, 3, 9]) ctx.fillRect(3, y - 1.5, 2, 3)
+  // Roundel.
+  ctx.fillStyle = '#f7f7f7'
+  ctx.beginPath()
+  ctx.arc(-4, 0, 5, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.fillStyle = dark
+  ctx.fillRect(-5, -3, 2, 6)
+  lights(ctx, 30, -30, 9, brake)
+}
+
+/** A cab and a big round-ended fuel tank, banded in the livery. */
+function drawTanker(ctx: CanvasRenderingContext2D, seat: number, steer: number, brake: boolean): void {
+  const { livery, dark } = paint(seat)
+  ctx.fillStyle = '#151515'
+  for (const wx of [-30, -14]) for (const wy of [-19, 19]) ctx.fillRect(wx - 8, wy - 5, 16, 10)
+  for (const wy of [-19, 19]) {
+    ctx.save()
+    ctx.translate(28, wy)
+    ctx.rotate(steer)
+    ctx.fillRect(-8, -5, 16, 10)
+    ctx.restore()
+  }
+  // Chassis rail.
+  ctx.fillStyle = '#34383c'
+  ctx.fillRect(-42, -6, 84, 12)
+  // The tank: brushed steel, livery bands.
+  const g = ctx.createLinearGradient(0, -17, 0, 17)
+  g.addColorStop(0, '#d9dee2')
+  g.addColorStop(0.5, '#a9b1b8')
+  g.addColorStop(1, '#7e868d')
+  ctx.fillStyle = g
+  roundRect(ctx, -42, -17, 58, 34, 15)
+  ctx.fill()
+  ctx.fillStyle = livery
+  for (const x of [-32, -14, 4]) ctx.fillRect(x, -17, 5, 34)
+  ctx.fillStyle = '#5c6268'
+  ctx.beginPath()
+  ctx.arc(-13, 0, 4, 0, Math.PI * 2)
+  ctx.fill()
+  // The cab.
+  ctx.fillStyle = livery
+  roundRect(ctx, 18, -16, 24, 32, 5)
+  ctx.fill()
+  ctx.fillStyle = dark
+  ctx.fillRect(18, -16, 4, 32)
+  ctx.fillStyle = '#1b2633'
+  ctx.fillRect(32, -12, 5, 24)
+  lights(ctx, 42, -42, 12, brake)
+}
+
+/** A squat gun platform: wide arches, a big mount ringed in hazard stripes. */
+function drawStriker(ctx: CanvasRenderingContext2D, seat: number, steer: number, brake: boolean): void {
+  const { livery, dark } = paint(seat)
+  wheels(ctx, -18, 17, 17, 15, 10, steer)
+  ctx.fillStyle = livery
+  ctx.beginPath()
+  ctx.moveTo(32, -8)
+  ctx.lineTo(24, -15)
+  ctx.lineTo(-28, -15)
+  ctx.lineTo(-32, -10)
+  ctx.lineTo(-32, 10)
+  ctx.lineTo(-28, 15)
+  ctx.lineTo(24, 15)
+  ctx.lineTo(32, 8)
+  ctx.closePath()
+  ctx.fill()
+  // Hazard ring round the mount.
+  ctx.fillStyle = '#1e1e1e'
+  ctx.beginPath()
+  ctx.arc(8, 0, 12, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.strokeStyle = '#f2c230'
+  ctx.lineWidth = 3
+  ctx.setLineDash([4, 4])
+  ctx.beginPath()
+  ctx.arc(8, 0, 10.5, 0, Math.PI * 2)
+  ctx.stroke()
+  ctx.setLineDash([])
+  // Ammo boxes and a little cockpit at the back.
+  ctx.fillStyle = dark
+  ctx.fillRect(-26, -13, 12, 8)
+  ctx.fillRect(-26, 5, 12, 8)
+  ctx.fillStyle = '#1b2633'
+  roundRect(ctx, -12, -7, 10, 14, 3)
+  ctx.fill()
+  lights(ctx, 32, -32, 11, brake)
 }
 
 // -- pickups -----------------------------------------------------------------------

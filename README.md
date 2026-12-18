@@ -43,6 +43,7 @@ way to win and how many cars, and the arrow keys or the pointer pick one of:
   the left, blue on the right.
 - **Against the computer.** You drive red.
 - **Host an online game** and **Join an online game**: see below.
+- **Garage**: pick your car (see below).
 
 **2 to 6 cars.** Every car past the players is a computer car: against the
 computer it is you and the rest, two players share theirs. In a deathmatch or
@@ -51,6 +52,29 @@ the flag and Control the bases the cars split into red and blue teams (you
 are red; with an odd number red has the extra car). Teammates' bullets, blasts
 and rams pass each other by, and a team's score is its cars' added up. Online
 is always one car each.
+
+### The garage
+
+Seven cars, and every one has the same fifteen points spread over five
+ratings, 1 to 5: **speed** (top speed and pick-up), **gun** (damage a
+second), **armour**, **tank** (how far a full tank goes; a can fills a smaller
+share of a big one) and **handling** (grip and steering). Size comes with the
+car: a big one is easier to hit and wins the shoving in a crash, a small one
+is hard to hit and gets thrown about.
+
+| Car | Speed | Gun | Armour | Tank | Handling | |
+|---|---|---|---|---|---|---|
+| Buggy | 3 | 3 | 3 | 3 | 3 | the all-rounder |
+| Hornet | 5 | 2 | 1 | 2 | 5 | a kart: small, quick, fragile |
+| Brute | 1 | 4 | 5 | 4 | 1 | an armoured truck with a **cannon**: slow, heavy shells that shove |
+| Interceptor | 5 | 3 | 3 | 1 | 3 | the fastest, on a tiny tank: it lives from can to can |
+| Rally | 4 | 2 | 2 | 3 | 4 | grips anything |
+| Tanker | 2 | 3 | 4 | 4 | 2 | a fuel truck with a **rapid-fire** gun |
+| Striker | 3 | 5 | 2 | 2 | 3 | a **minigun** on wheels |
+
+Player 1's car is theirs in every kind of match, online too; player 2's is
+for two players on one keyboard. Computer cars pick at random each match.
+The ratings sit in `src/sim/cars.ts`, with what one point is worth.
 
 Five arenas come with the game:
 
@@ -227,7 +251,8 @@ any built-in arena. Unsaved work survives a closed tab.
 
 - **Cars.** Art for car 1 and car 2, drawn nose to the right, in GameBase's
   sprite editors: pixel art, or a full-resolution picture (start by painting
-  over the built-in buggy), or import a png, jpg, gif or webp.
+  over the built-in buggy), or import a png, jpg, gif or webp. Painted art
+  covers whichever car that side drives, stretched to its length.
 - **Pickups.** An icon for each pickup.
 - **Sounds.** Every sound in the game, in GameBase's sound designer.
 - **Explosions.** The four explosions, in GameBase's explosion designer.

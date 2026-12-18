@@ -88,6 +88,10 @@ export interface Preferences extends Record<string, unknown> {
   mode: string
   /** How many cars a match on this machine has: the players, and computer cars for the rest. */
   cars: number
+  /** Player 1's car model (see sim/cars.ts): theirs in every kind of match. */
+  model: number
+  /** Player 2's car model, for two players on one screen. */
+  model2: number
 }
 
 export const preferences = defineSettings<Preferences>({
@@ -107,6 +111,8 @@ export const preferences = defineSettings<Preferences>({
     arena: { type: 'string', default: 'builtin:quarry', maxLength: 80 },
     mode: { type: 'string', default: 'deathmatch', maxLength: 20 },
     cars: { type: 'number', default: 2, min: 2, max: 6, step: 1 },
+    model: { type: 'number', default: 0, min: 0, max: 6, step: 1 },
+    model2: { type: 'number', default: 0, min: 0, max: 6, step: 1 },
   },
 })
 

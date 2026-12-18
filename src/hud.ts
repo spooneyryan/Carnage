@@ -4,7 +4,7 @@
 
 import { mountHud, normalizeHud, type HudDefinition } from '@ccllc/arcade/hud'
 import { PICKUP_LABELS } from './render/art.js'
-import { LOW_FUEL, TPS, carriedFlag, modeInfo, sameSide, scoreOf, sideCount, sideScore, teamOf, type Car, type State } from './sim/index.js'
+import { LOW_FUEL, TPS, GUN_STYLES, carriedFlag, maxHp, modeInfo, modelOf, sameSide, scoreOf, sideCount, sideScore, teamOf, type Car, type State } from './sim/index.js'
 
 function carnageHud(seat: number): HudDefinition {
   const accent = seat === 0 ? '#ff6a5a' : '#5aa8ff'
@@ -101,10 +101,18 @@ function scoreLine(state: State, seat: number, foeName: string): string {
       : `${info.unit} ${scoreOf(state, car)} – ${scoreOf(state, foe)} · ${to}`
   }
   const side = teamOf(state, seat)
-  if (sideCount(state) === 2) return `${info.unit} · Your side ${sideScore(state, side)} – ${sideScore(state, 1 - side)} · ${to}`
+  // Off line (no names) short, as two cars are: half a split screen has little room.
+  const brief = !foeName
+  if (sideCount(state) === 2) {
+    const ours = sideScore(state, side)
+    const theirs = sideScore(state, 1 - side)
+    return brief ? `${info.unit} ${ours} – ${theirs} · ${to}` : `${info.unit} · Your side ${ours} – ${theirs} · ${to}`
+  }
   let best = 0
   for (const other of state.cars) if (other.seat !== seat) best = Math.max(best, scoreOf(state, other))
-  return `${info.unit} · You ${scoreOf(state, car)} · best of the rest ${best} · ${to}`
+  const mine = scoreOf(state, car)
+  // Short, it reads as two cars do: this one against the best of the others.
+  return brief ? `${info.unit} ${mine} – ${best} · ${to}` : `${info.unit} · You ${mine} · best of the rest ${best} · ${to}`
 }
 
 export interface ViewHud {
@@ -136,7 +144,7 @@ export function createViewHud(parent: HTMLElement, seat: number): ViewHud {
       const foe = state.cars.find((other) => other.seat !== seat)
       if (!car || !foe) return
       const seconds = car.modTicks / TPS
-      const gun = car.mod === 'none' ? 'Machine gun' : `${PICKUP_LABELS[car.mod]} ${Math.ceil(seconds)}s`
+      const gun = car.mod === 'none' ? GUN_STYLES[modelOf(car.model).gun].name : `${PICKUP_LABELS[car.mod]} ${Math.ceil(seconds)}s`
       const special = car.special === 'none' ? '—' : `${PICKUP_LABELS[car.special]} ×${car.charges}`
       let message = note
       if (!message) {
@@ -150,7 +158,7 @@ export function createViewHud(parent: HTMLElement, seat: number): ViewHud {
       }
       const info = modeInfo(state.mode)
       view.update({
-        armour: { value: Math.max(0, car.hp), max: state.rules.maxHealth },
+        armour: { value: Math.max(0, car.hp), max: maxHp(state, car) },
         fuel: { value: car.fuel, max: 100 },
         score: scoreLine(state, seat, foeName),
         goal: fuelLine(car) ?? goalLine(state, seat),

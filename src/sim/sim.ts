@@ -36,6 +36,7 @@ import {
 import { FINGERPRINT_SEED, mixFloat, mixInt, nextInt, nextRandom, type RandomState } from '@ccllc/coop/determinism'
 import { PIT, TILE, buildArena, discClear, solidAt, tileAt, type ArenaDoc, type ArenaWorld } from './arena.js'
 import { BRAKE, FIRE, GAS, HANDBRAKE, LEFT, RIGHT, SPECIAL, NAME_LENGTH, held, nameCodeOf, nameCodeOk, type Input } from './input.js'
+import { CAR_MODELS, GUN_STYLES, armourFactor, gunFactor, handlingFactor, modelOf, normalizeModel, speedFactor, tankFactor, type CarModel } from './cars.js'
 import { modeInfo, normalizeMode, type GameMode } from './modes.js'
 import { normalizeRules, type Rules } from './rules.js'
 
@@ -129,6 +130,8 @@ export const PICKUP_KINDS: readonly PickupKind[] = ['gas', 'repair', 'spread', '
 
 export interface Car {
   seat: number
+  /** Which of CAR_MODELS it is. Online, each driver's choice is spelled in during the countdown, after the name. */
+  model: number
   /** The driver's name, spelled in during the countdown (see input.ts); empty when nobody sent one. */
   name: string
   rig: RacingCarState
@@ -225,6 +228,12 @@ export interface Bullet {
   vy: number
   life: number
   owner: number
+  /** What a hit takes off, from the firing car's gun. */
+  damage: number
+  /** How hard a hit shoves, from the gun's style. */
+  shove: number
+  /** Drawn size, from the gun's style: a cannon shell is big. */
+  size: number
 }
 
 export interface Missile {
@@ -332,7 +341,10 @@ export interface State extends Dynamic {
   world: ArenaWorld
   mode: GameMode
   rules: Rules
+  /** The Buggy's tune: what is the same for every car (and what a size-blind caller reads). */
   tune: RacingTune
+  /** Every model's tune, by model: fixed for a match, read through `tuneOf`. */
+  tunes: RacingTune[]
   feel: RacingFeel
   events: GameEvent[]
 }
@@ -343,6 +355,8 @@ export interface MatchSetupLike {
   rules: Rules | unknown
   /** How many cars, MIN_CARS to MAX_CARS; two when left out. */
   cars?: number | unknown
+  /** Each seat's model (see CAR_MODELS); the Buggy for any left out. */
+  models?: unknown
 }
 
 /** Clamp anything to a car count. */
@@ -383,13 +397,41 @@ function startPlace(state: State, spawn: { x: number; y: number; angle: number }
 
 // -- building a match ----------------------------------------------------------
 
-export function carTune(rules: Rules): RacingTune {
+/**
+ * A model's tune under these rules. The rig reads power, braking and grip as
+ * accelerations, so a heavier body keeps its pace and its grip and only
+ * tells in a crash; speed and handling are the ratings' doing.
+ */
+export function carTune(rules: Rules, model: CarModel = CAR_MODELS[0]!): RacingTune {
+  const pace = speedFactor(model)
+  const hold = handlingFactor(model)
+  const scale = model.length / CAR_SPEC.length
   return racingTune(normalizeRacingCar({
     ...CAR_SPEC,
-    topSpeed: CAR_SPEC.topSpeed * rules.carSpeed,
-    power: CAR_SPEC.power * rules.carSpeed,
-    grip: CAR_SPEC.grip * rules.carGrip,
+    name: model.name,
+    length: model.length,
+    width: model.width,
+    wheelbase: CAR_SPEC.wheelbase * scale,
+    mass: model.mass,
+    topSpeed: CAR_SPEC.topSpeed * rules.carSpeed * pace,
+    power: CAR_SPEC.power * rules.carSpeed * pace,
+    braking: CAR_SPEC.braking * hold,
+    grip: CAR_SPEC.grip * rules.carGrip * hold,
+    steer: CAR_SPEC.steer * hold,
+    steerRate: CAR_SPEC.steerRate * hold,
   }))
+}
+
+/** This car's tune: its model's. */
+export const tuneOf = (state: State, car: Car): RacingTune => state.tunes[car.model] ?? state.tune
+
+/** The most armour this car holds. */
+export const maxHp = (state: { rules: Rules }, car: Car): number => state.rules.maxHealth * armourFactor(modelOf(car.model))
+
+/** Put a car in a model: its tune comes with it, and a fresh car is at full armour. */
+function takeModel(state: State, car: Car, model: number): void {
+  car.model = normalizeModel(model)
+  car.hp = maxHp(state, car)
 }
 
 export function createMatch(seed: number, setup: MatchSetupLike, world?: ArenaWorld): State {
@@ -400,11 +442,13 @@ export function createMatch(seed: number, setup: MatchSetupLike, world?: ArenaWo
   const feel = normalizeRacingFeel({ preset: 'stadium', maxSpeed, maxYaw: 12, wallBounce: 0.35, wallFriction: 0.25, carBounce: 0.4, spinTicks: 60 })
   const mode = normalizeMode(setup.mode)
   const carCount = normalizeCars(setup.cars)
+  const setupModels = Array.isArray(setup.models) ? setup.models : []
   const state: State = {
     world: arena,
     mode,
     rules,
     tune: carTune(rules),
+    tunes: CAR_MODELS.map((model) => carTune(rules, model)),
     feel,
     events: [],
     tick: 0,
@@ -436,6 +480,7 @@ export function createMatch(seed: number, setup: MatchSetupLike, world?: ArenaWo
     const place = startPlace(state, spawn, seat)
     state.cars.push({
       seat,
+      model: 0,
       name: '',
       rig: createRacingCar(place.x, place.y, (spawn.angle * Math.PI) / 180),
       hp: rules.maxHealth,
@@ -466,6 +511,7 @@ export function createMatch(seed: number, setup: MatchSetupLike, world?: ArenaWo
       burnBy: -1,
       stalled: 0,
     })
+    takeModel(state, state.cars[seat]!, setupModels[seat] ?? 0)
   }
   if (mode === 'flag') {
     for (let seat = 0; seat < SEATS; seat += 1) {
@@ -495,6 +541,17 @@ function spellNames(state: State, inputs: readonly Input[], at: number): void {
   }
 }
 
+/**
+ * Online, the tick after the name carries the driver's model, as a code one
+ * past its index (see `modelBits`); no code keeps the model the setup gave.
+ */
+function pickModels(state: State, inputs: readonly Input[]): void {
+  for (const car of state.cars) {
+    const code = nameCodeOf(inputs[car.seat] ?? 0)
+    if (code > 0 && code <= CAR_MODELS.length) takeModel(state, car, code - 1)
+  }
+}
+
 const CONTROL = { throttle: 0, brake: 0, steer: 0, handbrake: false, pace: 1 }
 
 export function step(state: State, inputs: readonly Input[]): void {
@@ -504,6 +561,7 @@ export function step(state: State, inputs: readonly Input[]): void {
 
   if (state.countdown > 0) {
     if (at < NAME_LENGTH) spellNames(state, inputs, at)
+    else if (at === NAME_LENGTH) pickModels(state, inputs)
     state.countdown -= 1
     if (state.countdown > 0 && state.countdown % TPS === 0) state.events.push({ type: 'count', n: state.countdown / TPS })
     if (state.countdown === 0) state.events.push({ type: 'count', n: 0 })
@@ -527,7 +585,9 @@ export function step(state: State, inputs: readonly Input[]): void {
 }
 
 function driveCar(state: State, car: Car, input: Input): void {
-  const { rules, tune, feel, world } = state
+  const { rules, feel, world } = state
+  const tune = tuneOf(state, car)
+  const tank = tankFactor(modelOf(car.model))
   if (!car.alive) {
     car.throttle = 0
     if (car.respawn > 0) car.respawn -= 1
@@ -580,7 +640,8 @@ function driveCar(state: State, car: Car, input: Input): void {
   const working = CONTROL.throttle > 0 || (CONTROL.brake > 0 && forward <= 5)
   if (car.fuel > 0) {
     const before = car.fuel
-    car.fuel -= (rules.idleBurn + (working ? rules.throttleBurn : 0)) / TPS
+    // A bigger tank: the same burn is a smaller share of it.
+    car.fuel -= (rules.idleBurn + (working ? rules.throttleBurn : 0)) / TPS / tank
     if (before > LOW_FUEL && car.fuel <= LOW_FUEL) state.events.push({ type: 'lowfuel', seat: car.seat })
     if (car.fuel <= 0) {
       car.fuel = 0
@@ -752,15 +813,17 @@ function collideCars(state: State): void {
 
 function collidePair(state: State, a: Car, b: Car): void {
   if (!a.alive || !b.alive) return
-  const { tune, feel, rules } = state
-  const radius = tune.radius
+  const { feel, rules } = state
+  const ta = tuneOf(state, a)
+  const tb = tuneOf(state, b)
+  const touch = ta.radius + tb.radius
   let hardest = 0
   let hx = 0
   let hy = 0
   for (let i = 0; i < 2; i += 1) {
     for (let j = 0; j < 2; j += 1) {
-      const ra = i === 0 ? tune.reach : -tune.reach
-      const rb = j === 0 ? tune.reach : -tune.reach
+      const ra = i === 0 ? ta.reach : -ta.reach
+      const rb = j === 0 ? tb.reach : -tb.reach
       const ax = a.rig.x + cos(a.rig.heading) * ra
       const ay = a.rig.y + sin(a.rig.heading) * ra
       const bx = b.rig.x + cos(b.rig.heading) * rb
@@ -768,14 +831,15 @@ function collidePair(state: State, a: Car, b: Car): void {
       const dx = ax - bx
       const dy = ay - by
       const d2 = dx * dx + dy * dy
-      if (d2 >= 4 * radius * radius || d2 < 1e-9) continue
+      if (d2 >= touch * touch || d2 < 1e-9) continue
       const d = Math.sqrt(d2)
       const nx = dx / d
       const ny = dy / d
-      const depth = 2 * radius - d
-      const px = (ax + bx) / 2
-      const py = (ay + by) / 2
-      const closing = resolvePair(a.rig, b.rig, tune, px, py, nx, ny, depth, feel.carBounce)
+      const depth = touch - d
+      // The contact: on the line between the discs, where they meet.
+      const px = bx + nx * (tb.radius - depth / 2)
+      const py = by + ny * (tb.radius - depth / 2)
+      const closing = resolvePair(a.rig, b.rig, ta, tb, px, py, nx, ny, depth, feel.carBounce)
       if (closing > hardest) {
         hardest = closing
         hx = px
@@ -786,16 +850,22 @@ function collidePair(state: State, a: Car, b: Car): void {
   if (hardest > 200) state.events.push({ type: 'crash', x: hx, y: hy, speed: hardest })
   if (hardest > 320 && rules.ramDamage > 0 && !sameSide(state, a.seat, b.seat)) {
     const damage = (hardest - 320) * 0.05 * rules.ramDamage
-    // The faster car does the ramming and takes less of it.
+    // The faster car does the ramming and takes less of it; weight tells,
+    // so a truck hurts a kart more than the kart hurts it.
     const aFast = hypot(a.rig.vx, a.rig.vy) >= hypot(b.rig.vx, b.rig.vy)
-    hurt(state, aFast ? b : a, damage, aFast ? a.seat : b.seat, hx, hy)
-    hurt(state, aFast ? a : b, damage * 0.4, aFast ? b.seat : a.seat, hx, hy)
+    const rammer = aFast ? a : b
+    const rammed = aFast ? b : a
+    const heft = Math.sqrt(tuneOf(state, rammer).mass / tuneOf(state, rammed).mass)
+    hurt(state, rammed, damage * heft, rammer.seat, hx, hy)
+    hurt(state, rammer, (damage * 0.4) / heft, rammed.seat, hx, hy)
   }
 }
 
-function resolvePair(a: RacingCarState, b: RacingCarState, tune: RacingTune, px: number, py: number, nx: number, ny: number, depth: number, bounce: number): number {
-  const invMass = 1 / tune.mass
-  const invInertia = 1 / tune.inertia
+function resolvePair(a: RacingCarState, b: RacingCarState, ta: RacingTune, tb: RacingTune, px: number, py: number, nx: number, ny: number, depth: number, bounce: number): number {
+  const invA = 1 / ta.mass
+  const invB = 1 / tb.mass
+  const spinA = 1 / ta.inertia
+  const spinB = 1 / tb.inertia
   const arx = px - a.x
   const ary = py - a.y
   const brx = px - b.x
@@ -810,18 +880,20 @@ function resolvePair(a: RacingCarState, b: RacingCarState, tune: RacingTune, px:
     closing = -vn
     const arn = arx * ny - ary * nx
     const brn = brx * ny - bry * nx
-    const impulse = (-(1 + bounce) * vn) / (2 * invMass + (arn * arn + brn * brn) * invInertia)
-    a.vx += impulse * nx * invMass
-    a.vy += impulse * ny * invMass
-    a.w += arn * impulse * invInertia
-    b.vx -= impulse * nx * invMass
-    b.vy -= impulse * ny * invMass
-    b.w -= brn * impulse * invInertia
+    const impulse = (-(1 + bounce) * vn) / (invA + invB + arn * arn * spinA + brn * brn * spinB)
+    a.vx += impulse * nx * invA
+    a.vy += impulse * ny * invA
+    a.w += arn * impulse * spinA
+    b.vx -= impulse * nx * invB
+    b.vy -= impulse * ny * invB
+    b.w -= brn * impulse * spinB
   }
-  a.x += (nx * depth) / 2
-  a.y += (ny * depth) / 2
-  b.x -= (nx * depth) / 2
-  b.y -= (ny * depth) / 2
+  // Apart again, the lighter car moved the more.
+  const shareA = invA / (invA + invB)
+  a.x += nx * depth * shareA
+  a.y += ny * depth * shareA
+  b.x -= nx * depth * (1 - shareA)
+  b.y -= ny * depth * (1 - shareA)
   return closing
 }
 
@@ -849,14 +921,20 @@ function addBullet(state: State, car: Car, angle: number, back: boolean): void {
   const rig = car.rig
   const c = cos(angle)
   const s = sin(angle)
-  const out = back ? TAIL : NOSE
+  const model = modelOf(car.model)
+  const gun = GUN_STYLES[model.gun]
+  const out = model.length / 2 + 4
+  const speed = state.rules.gunSpeed * gun.speed
   state.bullets.push({
     x: rig.x + c * out,
     y: rig.y + s * out,
-    vx: c * state.rules.gunSpeed + rig.vx,
-    vy: s * state.rules.gunSpeed + rig.vy,
+    vx: c * speed + rig.vx,
+    vy: s * speed + rig.vy,
     life: BULLET_LIFE,
     owner: car.seat,
+    damage: state.rules.gunDamage * gun.damage,
+    shove: gun.shove,
+    size: gun.size,
   })
 }
 
@@ -869,18 +947,20 @@ function lineOpen(world: ArenaWorld, x0: number, y0: number, x1: number, y1: num
 
 /** The flamethrower: a short cone ahead that sets alight whatever it reaches round no rock. */
 function fireFlame(state: State, car: Car): void {
-  const { rules, tune } = state
+  const { rules } = state
   const rig = car.rig
+  const tune = tuneOf(state, car)
   car.gunCooldown = FLAME_BEAT
   for (const other of state.cars) {
     if (!other.alive || sameSide(state, other.seat, car.seat) || other.shield > 0) continue
     const dx = other.rig.x - rig.x
     const dy = other.rig.y - rig.y
     const d = hypot(dx, dy)
-    if (d > rules.flameRange + tune.radius) continue
+    const theirs = tuneOf(state, other)
+    if (d > rules.flameRange + theirs.radius) continue
     const off = normalizeAngle(atan2(dy, dx) - rig.heading)
     // Inside the cone, or nose to door: close enough the flame cannot miss.
-    if (Math.abs(off) > FLAME_CONE && d > tune.reach + tune.radius) continue
+    if (Math.abs(off) > FLAME_CONE && d > tune.reach + theirs.radius) continue
     if (!lineOpen(state.world, rig.x, rig.y, other.rig.x, other.rig.y)) continue
     other.burning = Math.max(other.burning, Math.round(rules.burnSeconds * TPS))
     other.burnBy = car.seat
@@ -898,7 +978,9 @@ function fireGun(state: State, car: Car): void {
     return
   }
   const heading = car.rig.heading
-  car.gunCooldown = Math.round(state.rules.gunCooldown)
+  const model = modelOf(car.model)
+  // The gun rating sets the rate; the style, the round.
+  car.gunCooldown = Math.max(2, Math.round((state.rules.gunCooldown * GUN_STYLES[model.gun].cooldown) / gunFactor(model)))
   if (car.mod === 'spread') {
     for (const offset of SPREAD) addBullet(state, car, heading + offset, false)
   } else {
@@ -950,7 +1032,7 @@ function useSpecial(state: State, car: Car): void {
 
 /** Whether a point is inside a car's capsule, grown by `pad`. */
 function inCar(state: State, car: Car, x: number, y: number, pad: number): boolean {
-  const { tune } = state
+  const tune = tuneOf(state, car)
   const rig = car.rig
   const c = cos(rig.heading)
   const s = sin(rig.heading)
@@ -983,10 +1065,11 @@ function moveBullets(state: State): void {
       for (const car of state.cars) {
         if (!car.alive || sameSide(state, car.seat, bullet.owner)) continue
         if (inCar(state, car, bullet.x, bullet.y, 3)) {
-          hurt(state, car, state.rules.gunDamage, bullet.owner, bullet.x, bullet.y)
-          // A little shove along the bullet's way.
-          car.rig.vx += bullet.vx * 0.012
-          car.rig.vy += bullet.vy * 0.012
+          hurt(state, car, bullet.damage, bullet.owner, bullet.x, bullet.y)
+          // A shove along the bullet's way: a little, or a cannon's worth, less on a heavy car.
+          const push = (0.012 * bullet.shove) / tuneOf(state, car).mass
+          car.rig.vx += bullet.vx * push
+          car.rig.vy += bullet.vy * push
           continue outer
         }
       }
@@ -1107,7 +1190,7 @@ function explode(state: State, x: number, y: number, radius: number, damage: num
     const dx = car.rig.x - x
     const dy = car.rig.y - y
     const d = hypot(dx, dy)
-    const reach = radius + state.tune.radius
+    const reach = radius + tuneOf(state, car).radius
     if (d >= reach) continue
     const share = 1 - d / reach
     // Its owner takes half; the owner's teammates take none.
@@ -1273,7 +1356,7 @@ function collectPickups(state: State): void {
     let taker: Car | null = null
     for (const car of state.cars) {
       if (!car.alive) continue
-      if (inCar(state, car, pickup.x, pickup.y, PICKUP_REACH - state.tune.radius)) {
+      if (inCar(state, car, pickup.x, pickup.y, PICKUP_REACH - tuneOf(state, car).radius)) {
         taker = car
         break
       }
@@ -1322,12 +1405,13 @@ function grant(state: State, car: Car, kind: PickupKind, rules: Rules): boolean 
   switch (kind) {
     case 'gas':
       if (car.fuel >= 100) return false
-      car.fuel = Math.min(100, car.fuel + rules.canFuel)
+      // A can is so much gas: a smaller share of a bigger tank.
+      car.fuel = Math.min(100, car.fuel + rules.canFuel / tankFactor(modelOf(car.model)))
       car.fumes = rules.fumesSeconds * TPS
       return true
     case 'repair':
-      if (car.hp >= rules.maxHealth) return false
-      car.hp = Math.min(rules.maxHealth, car.hp + rules.repairAmount)
+      if (car.hp >= maxHp(state, car)) return false
+      car.hp = Math.min(maxHp(state, car), car.hp + rules.repairAmount)
       return true
     case 'token':
       car.score += 1
@@ -1516,7 +1600,7 @@ function shootCrate(state: State, bullet: Bullet): boolean {
     const dy = bullet.y - crate.y
     if (dx * dx + dy * dy >= reach * reach) continue
     if (crate.carrier >= 0) {
-      crate.hold -= state.rules.gunDamage
+      crate.hold -= bullet.damage
       if (crate.hold <= 0) cutLine(state, crate.carrier, crate.link)
     } else {
       crate.vx += bullet.vx * 0.04
@@ -1871,7 +1955,7 @@ function respawnCar(state: State, car: Car): void {
   const place = startPlace(state, best, car.seat)
   seatRacingCar(car.rig, place.x, place.y, (best.angle * Math.PI) / 180)
   car.alive = true
-  car.hp = rules.maxHealth
+  car.hp = maxHp(state, car)
   car.fuel = Math.max(car.fuel, rules.respawnFuel)
   car.fumes = rules.fumesSeconds * TPS
   car.shield = 2 * TPS
@@ -2019,6 +2103,7 @@ export function fingerprint(state: State): number {
   h = mixInt(h, state.pickups.length)
   h = mixInt(h, state.nextId)
   for (const car of state.cars) {
+    h = mixInt(h, car.model)
     h = mixFloat(h, car.rig.x)
     h = mixFloat(h, car.rig.y)
     h = mixFloat(h, car.rig.heading)

@@ -10,7 +10,7 @@
 // the beats the engine misses), so following `car.throttle` makes the note
 // cough with it, and a dead engine is simply silent.
 
-import { CAR_SPEC, type Car, type State } from '../sim/index.js'
+import { tuneOf, type Car, type State } from '../sim/index.js'
 
 export interface EngineSound {
   /** Unlock audio; call from a user gesture, as the sfx player's resume is. */
@@ -106,15 +106,18 @@ export function createEngineSound(): EngineSound {
       const now = audio.currentTime
       master.gain.setTargetAtTime(volume * LEVEL, now, 0.08)
       if (volume <= 0) return
-      const top = CAR_SPEC.topSpeed * state.rules.carSpeed
       for (const car of state.cars) {
         const v = voice(car.seat)
         if (!v) continue
+        // Its own top speed; and a heavy car growls lower than a light one.
+        const tune = tuneOf(state, car)
+        const top = tune.topSpeed
+        const deep = 1 / Math.sqrt(tune.mass)
         const running = car.alive && !(car.fuel <= 0 && car.fumes <= 0) && !state.over
         const speed = Math.hypot(car.rig.vx, car.rig.vy)
         const share = Math.min(1.3, speed / Math.max(1, top))
         const throttle = Math.max(0, Math.min(1, car.throttle))
-        const pitch = 34 + 96 * share + 18 * throttle
+        const pitch = (34 + 96 * share + 18 * throttle) * deep
         const loud = running ? (0.35 + 0.65 * throttle) * near(car) : 0
         v.low.frequency.setTargetAtTime(pitch, now, GLIDE)
         v.high.frequency.setTargetAtTime(pitch * 2, now, GLIDE)

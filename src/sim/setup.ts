@@ -7,6 +7,7 @@ import { quarryArena } from './arenas.js'
 import { modeInfo, normalizeMode, type GameMode } from './modes.js'
 import { normalizeRules, type Rules } from './rules.js'
 import { createMatch, normalizeCars, type State } from './sim.js'
+import { normalizeModel } from './cars.js'
 
 export interface MatchSetup {
   arena: ArenaDoc
@@ -14,6 +15,8 @@ export interface MatchSetup {
   rules: Rules
   /** How many cars: two players, and the computer drives the rest. Online it is always two. */
   cars: number
+  /** Each seat's car model. Online each machine sends its own in the countdown, over these. */
+  models: number[]
 }
 
 export function normalizeSetup(input: unknown): MatchSetup {
@@ -23,6 +26,7 @@ export function normalizeSetup(input: unknown): MatchSetup {
     mode: normalizeMode(raw.mode),
     rules: normalizeRules(raw.rules),
     cars: normalizeCars(raw.cars),
+    models: Array.isArray(raw.models) ? raw.models.slice(0, 6).map(normalizeModel) : [],
   }
 }
 

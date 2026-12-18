@@ -15,6 +15,7 @@ import { createLoop } from '@ccllc/arcade/core'
 import { createDisplay, createFrameCap, createPadNav, createPresentation } from '@ccllc/arcade/platform'
 import type { CoopLobby } from '@ccllc/coop'
 import { createBot, type Bot } from './bot.js'
+import { buildGarage, chosenModel, matchModels } from './garage.js'
 import { createHands, keyName, padSeats, type Hands } from './controls.js'
 import { createViewHud, type ViewHud } from './hud.js'
 import { LIVERY_NAMES, PICKUP_LABELS, drawPickupIcon } from './render/art.js'
@@ -77,7 +78,7 @@ const testArena = new URLSearchParams(location.search).has('test') ? readTestAre
 
 // -- screens ----------------------------------------------------------------------
 
-const screens = ['title', 'menu', 'lobby', 'settings', 'help', 'pause', 'results'] as const
+const screens = ['title', 'menu', 'lobby', 'garage', 'settings', 'help', 'pause', 'results'] as const
 type Screen = (typeof screens)[number]
 
 function show(screen: Screen | null): void {
@@ -334,7 +335,9 @@ function drawPreview(current: State, alpha: number, dt: number): void {
 
 function chosenSetup(): MatchSetup {
   const choice = arenaChoices().find((c) => c.key === arenaSelect.value) ?? arenaChoices()[0]!
-  return normalizeSetup({ arena: choice.load(), mode: modeSelect.value, rules: loadRules(), cars: chosenCars() })
+  const cars = chosenCars()
+  // Every car at random here; beginLocal puts the players in the cars they picked.
+  return normalizeSetup({ arena: choice.load(), mode: modeSelect.value, rules: loadRules(), cars, models: matchModels(0, cars) })
 }
 
 // -- views and HUDs --------------------------------------------------------------------
@@ -382,6 +385,9 @@ function beginLocal(next: Mode, setup: MatchSetup): void {
   leaveOnline()
   dropHands()
   mode = next
+  // The players drive what they picked in the garage; the computer keeps its draw, rematches too.
+  const players = next === 'local' ? 2 : next === 'cpu' ? 1 : 0
+  setup = { ...setup, models: matchModels(0, setup.cars).map((random, seat) => (seat < players ? chosenModel(seat) : (setup.models[seat] ?? random))) }
   lastSetup = setup
   state = buildMatch((Math.random() * 2 ** 31) | 0, setup)
   renderer.reset(state)
@@ -438,6 +444,7 @@ function ensureSession(): OnlineSession {
     renderer,
     localInput: () => localHands?.read() ?? 0,
     name: () => preferences.get('name'),
+    model: () => chosenModel(0),
     carArt: () => workshop?.cars[0] ?? null,
     views: () => views,
     on: {
@@ -570,6 +577,11 @@ document.addEventListener('click', (event) => {
   const go = target.dataset.go
   if (go === 'local' || go === 'cpu') startMatch(go)
   else if (go === 'host' || go === 'join') openLobby(go)
+  else if (go === 'garage') {
+    buildGarage($('garage-seats'), () => showModeSummary())
+    show('garage')
+    $('garage-seats').querySelector<HTMLButtonElement>('.picker-arrow.next')?.focus({ preventScroll: true })
+  }
   else if (go === 'settings') {
     buildRulesTab($('tab-rules'), () => undefined)
     buildControlsTab($('tab-controls'))
@@ -753,7 +765,7 @@ window.addEventListener('keydown', (event) => {
   }
   if (event.code === 'Escape') {
     if (mode !== 'attract' && $('results').hidden) setPaused(!paused)
-    else if (!$('settings').hidden || !$('help').hidden || !$('lobby').hidden) {
+    else if (!$('settings').hidden || !$('help').hidden || !$('lobby').hidden || !$('garage').hidden) {
       if (session && mode !== 'online') session.cancel()
       show('menu')
     }
@@ -781,7 +793,7 @@ window.addEventListener('keydown', (event) => {
 
 let overviewHeld = false
 const inMatch = (): boolean => mode !== 'attract' && state !== null && SCREENS.every((id) => $(id).hidden)
-const SCREENS = ['title', 'menu', 'lobby', 'settings', 'help', 'pause', 'results'] as const
+const SCREENS = ['title', 'menu', 'lobby', 'garage', 'settings', 'help', 'pause', 'results'] as const
 
 function boundToDriving(code: string): boolean {
   const bindings = loadBindings()
