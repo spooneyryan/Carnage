@@ -36,7 +36,7 @@ import {
 import { FINGERPRINT_SEED, mixFloat, mixInt, nextInt, nextRandom, type RandomState } from '@ccllc/coop/determinism'
 import { PIT, TILE, buildArena, discClear, solidAt, tileAt, type ArenaDoc, type ArenaWorld } from './arena.js'
 import { BRAKE, FIRE, GAS, HANDBRAKE, LEFT, RIGHT, SPECIAL, NAME_LENGTH, held, nameCodeOf, nameCodeOk, type Input } from './input.js'
-import { CAR_MODELS, GUN_STYLES, armourFactor, gunFactor, handlingFactor, modelOf, normalizeModel, speedFactor, tankFactor, type CarModel } from './cars.js'
+import { CAR_MODELS, GUN_STYLES, PAINT_COUNT, armourFactor, gunFactor, handlingFactor, modelOf, normalizeModel, normalizePaint, speedFactor, tankFactor, type CarModel } from './cars.js'
 import { modeInfo, normalizeMode, type GameMode } from './modes.js'
 import { normalizeRules, type Rules } from './rules.js'
 
@@ -132,6 +132,8 @@ export interface Car {
   seat: number
   /** Which of CAR_MODELS it is. Online, each driver's choice is spelled in during the countdown, after the name. */
   model: number
+  /** Its paint job: 0 for its side's colour, else one of the schemes (PAINT_COUNT). Spelled in online, the tick after the model. */
+  paint: number
   /** The driver's name, spelled in during the countdown (see input.ts); empty when nobody sent one. */
   name: string
   rig: RacingCarState
@@ -357,6 +359,8 @@ export interface MatchSetupLike {
   cars?: number | unknown
   /** Each seat's model (see CAR_MODELS); the Buggy for any left out. */
   models?: unknown
+  /** Each seat's paint job (see PAINT_COUNT); its side's colour for any left out. */
+  paints?: unknown
 }
 
 /** Clamp anything to a car count. */
@@ -443,6 +447,7 @@ export function createMatch(seed: number, setup: MatchSetupLike, world?: ArenaWo
   const mode = normalizeMode(setup.mode)
   const carCount = normalizeCars(setup.cars)
   const setupModels = Array.isArray(setup.models) ? setup.models : []
+  const setupPaints = Array.isArray(setup.paints) ? setup.paints : []
   const state: State = {
     world: arena,
     mode,
@@ -481,6 +486,7 @@ export function createMatch(seed: number, setup: MatchSetupLike, world?: ArenaWo
     state.cars.push({
       seat,
       model: 0,
+      paint: normalizePaint(setupPaints[seat]),
       name: '',
       rig: createRacingCar(place.x, place.y, (spawn.angle * Math.PI) / 180),
       hp: rules.maxHealth,
@@ -552,6 +558,14 @@ function pickModels(state: State, inputs: readonly Input[]): void {
   }
 }
 
+/** And the tick after that, its paint job, the same way (see `paintBits`). */
+function pickPaints(state: State, inputs: readonly Input[]): void {
+  for (const car of state.cars) {
+    const code = nameCodeOf(inputs[car.seat] ?? 0)
+    if (code > 0 && code <= PAINT_COUNT) car.paint = code - 1
+  }
+}
+
 const CONTROL = { throttle: 0, brake: 0, steer: 0, handbrake: false, pace: 1 }
 
 export function step(state: State, inputs: readonly Input[]): void {
@@ -562,6 +576,7 @@ export function step(state: State, inputs: readonly Input[]): void {
   if (state.countdown > 0) {
     if (at < NAME_LENGTH) spellNames(state, inputs, at)
     else if (at === NAME_LENGTH) pickModels(state, inputs)
+    else if (at === NAME_LENGTH + 1) pickPaints(state, inputs)
     state.countdown -= 1
     if (state.countdown > 0 && state.countdown % TPS === 0) state.events.push({ type: 'count', n: state.countdown / TPS })
     if (state.countdown === 0) state.events.push({ type: 'count', n: 0 })
@@ -2104,6 +2119,7 @@ export function fingerprint(state: State): number {
   h = mixInt(h, state.nextId)
   for (const car of state.cars) {
     h = mixInt(h, car.model)
+    h = mixInt(h, car.paint)
     h = mixFloat(h, car.rig.x)
     h = mixFloat(h, car.rig.y)
     h = mixFloat(h, car.rig.heading)

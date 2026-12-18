@@ -43,7 +43,7 @@ way to win and how many cars, and the arrow keys or the pointer pick one of:
   the left, blue on the right.
 - **Against the computer.** You drive red.
 - **Host an online game** and **Join an online game**: see below.
-- **Garage**: pick your car (see below).
+- **Garage**: pick your car and its paint (see below).
 
 **2 to 6 cars.** Every car past the players is a computer car: against the
 computer it is you and the rest, two players share theirs. In a deathmatch or
@@ -75,6 +75,14 @@ is hard to hit and gets thrown about.
 Player 1's car is theirs in every kind of match, online too; player 2's is
 for two players on one keyboard. Computer cars pick at random each match.
 The ratings sit in `src/sim/cars.ts`, with what one point is worth.
+
+Under each car is its **paint**: the team's own colour, or one of eight
+schemes (Gunmetal, Arctic, Midnight, Toxic, Desert, Flamingo, Lagoon and
+Rust). Paint is looks only. A painted car glows its team's colour on the
+ground underneath, so red is still red, and computer cars always wear their
+team's colour. Online, each player's paint travels in the countdown with
+their car, so both screens show the same. The schemes are `PAINTS` in
+`src/render/art.ts`.
 
 Five arenas come with the game:
 

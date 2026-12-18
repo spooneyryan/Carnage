@@ -85,6 +85,20 @@ export function normalizeModel(value: unknown): number {
 
 export const modelOf = (index: number): CarModel => CAR_MODELS[normalizeModel(index)]!
 
+/**
+ * How many paint jobs a car can wear: 0 is its side's own colour, then the
+ * eight schemes the renderer names and mixes (render/art.ts, PAINTS). Paint
+ * changes nothing about how a car plays; the match carries it only so that
+ * both machines draw each car the same.
+ */
+export const PAINT_COUNT = 9
+
+/** Clamp anything to a paint job's index: its side's colour for anything else. */
+export function normalizePaint(value: unknown): number {
+  const n = typeof value === 'number' && Number.isFinite(value) ? Math.round(value) : 0
+  return n >= 0 && n < PAINT_COUNT ? n : 0
+}
+
 // -- ratings into numbers ----------------------------------------------------------
 //
 // Each is a factor on the Buggy's (and the Rules page's) number, 1 at a

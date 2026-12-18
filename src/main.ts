@@ -15,7 +15,7 @@ import { createLoop } from '@ccllc/arcade/core'
 import { createDisplay, createFrameCap, createPadNav, createPresentation } from '@ccllc/arcade/platform'
 import type { CoopLobby } from '@ccllc/coop'
 import { createBot, type Bot } from './bot.js'
-import { buildGarage, chosenModel, matchModels } from './garage.js'
+import { buildGarage, chosenModel, chosenPaint, matchModels } from './garage.js'
 import { createHands, keyName, padSeats, type Hands } from './controls.js'
 import { createViewHud, type ViewHud } from './hud.js'
 import { LIVERY_NAMES, PICKUP_LABELS, drawPickupIcon } from './render/art.js'
@@ -387,7 +387,12 @@ function beginLocal(next: Mode, setup: MatchSetup): void {
   mode = next
   // The players drive what they picked in the garage; the computer keeps its draw, rematches too.
   const players = next === 'local' ? 2 : next === 'cpu' ? 1 : 0
-  setup = { ...setup, models: matchModels(0, setup.cars).map((random, seat) => (seat < players ? chosenModel(seat) : (setup.models[seat] ?? random))) }
+  setup = {
+    ...setup,
+    models: matchModels(0, setup.cars).map((random, seat) => (seat < players ? chosenModel(seat) : (setup.models[seat] ?? random))),
+    // Players wear the paint they picked; computer cars their side's colour.
+    paints: Array.from({ length: setup.cars }, (_, seat) => (seat < players ? chosenPaint(seat) : 0)),
+  }
   lastSetup = setup
   state = buildMatch((Math.random() * 2 ** 31) | 0, setup)
   renderer.reset(state)
@@ -445,6 +450,7 @@ function ensureSession(): OnlineSession {
     localInput: () => localHands?.read() ?? 0,
     name: () => preferences.get('name'),
     model: () => chosenModel(0),
+    paint: () => chosenPaint(0),
     carArt: () => workshop?.cars[0] ?? null,
     views: () => views,
     on: {

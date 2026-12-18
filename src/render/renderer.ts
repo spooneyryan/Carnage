@@ -571,6 +571,7 @@ export function createRenderer(): Renderer {
           drawCar(ctx, {
             seat: teamOf(state, car.seat),
             model: car.model,
+            paint: car.paint,
             steer: car.rig.steer,
             mod: car.mod,
             nitro: car.nitroTicks > 0,

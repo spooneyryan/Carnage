@@ -29,6 +29,7 @@ import {
   fingerprint,
   isFinished,
   modelBits,
+  paintBits,
   nameBits,
   normalizeSetup,
   restore,
@@ -62,6 +63,8 @@ export interface SessionOptions {
   name(): string
   /** This player's car model, sent the tick after the name. */
   model(): number
+  /** And their paint job, the tick after that. */
+  paint(): number
   /** The host's own car art (car 1), sent to the joiner with the match; null for the buggy. */
   carArt(): SpriteAsset | null
   views(seat: number): View[]
@@ -110,12 +113,12 @@ export function createSession(options: SessionOptions): OnlineSession {
     token: `carnage-r${RULES_VERSION}`,
     tps: TPS,
     hooks: {
-      localInput: (tick) => options.localInput() + nameBits(cleanName(options.name()), tick) + modelBits(options.model(), tick),
+      localInput: (tick) => options.localInput() + nameBits(cleanName(options.name()), tick) + modelBits(options.model(), tick) + paintBits(options.paint(), tick),
       start: (ctx) => {
         seat = ctx.seat
         // Online is one car a machine, whatever the host's menu says.
         // Each machine sends its own car in the countdown; until then, both are buggies.
-        setup = { ...normalizeSetup(ctx.payload), cars: 2, models: [] }
+        setup = { ...normalizeSetup(ctx.payload), cars: 2, models: [], paints: [] }
         sim = buildMatch(ctx.seed, setup)
         heard.clear()
         renderer.reset(sim)

@@ -92,6 +92,10 @@ export interface Preferences extends Record<string, unknown> {
   model: number
   /** Player 2's car model, for two players on one screen. */
   model2: number
+  /** Player 1's paint job (see PAINTS in render/art.ts): 0 is their side's colour. */
+  paint: number
+  /** Player 2's paint job. */
+  paint2: number
 }
 
 export const preferences = defineSettings<Preferences>({
@@ -113,6 +117,8 @@ export const preferences = defineSettings<Preferences>({
     cars: { type: 'number', default: 2, min: 2, max: 6, step: 1 },
     model: { type: 'number', default: 0, min: 0, max: 6, step: 1 },
     model2: { type: 'number', default: 0, min: 0, max: 6, step: 1 },
+    paint: { type: 'number', default: 0, min: 0, max: 8, step: 1 },
+    paint2: { type: 'number', default: 0, min: 0, max: 8, step: 1 },
   },
 })
 

@@ -7,6 +7,7 @@ import {
   CAR_MODELS,
   GUN_STYLES,
   NAME_LENGTH,
+  PAINT_COUNT,
   STAT_BUDGET,
   STAT_KEYS,
   TPS,
@@ -18,22 +19,25 @@ import {
   modelBits,
   nameBits,
   normalizeModel,
+  normalizePaint,
   normalizeSetup,
   pack,
+  paintBits,
   restore,
   snapshot,
   step,
   tuneOf,
 } from '../dist/sim/index.js'
+import { PAINTS, coloursOf } from '../dist/render/art.js'
 
 const keys = (over = {}) => pack({ left: false, right: false, gas: false, brake: false, fire: false, special: false, handbrake: false, ...over })
 const index = (id) => CAR_MODELS.findIndex((m) => m.id === id)
 
 /** Two cars on an open tarmac strip, past the countdown, nothing lying about. */
-function strip(models, rules = {}) {
+function strip(models, rules = {}, paints = []) {
   const arena = blankArena('strip', 600, 60, 't')
   arena.spawns = [{ x: 400, y: 1200, angle: 0 }, { x: 400, y: 2200, angle: 0 }]
-  const state = buildMatch(3, normalizeSetup({ arena, models, rules }))
+  const state = buildMatch(3, normalizeSetup({ arena, models, rules, paints }))
   state.countdown = 0
   state.pickups.length = 0
   for (const key of ['gasTimer', 'powerTimer', 'shrineTimer', 'tokenTimer', 'crateTimer']) state[key] = 1e9
@@ -208,5 +212,58 @@ test('the model is snapshotted and fingerprinted', () => {
   assert.notEqual(fingerprint(state), before)
   restore(state, snap)
   assert.equal(state.cars[0].model, index('hornet'))
+  assert.equal(fingerprint(state), before)
+})
+
+test('paint: eight schemes and the side\'s own colour, carried by the match, changing nothing', () => {
+  assert.equal(PAINTS.length, PAINT_COUNT, 'the renderer names every paint job the match carries')
+  assert.equal(PAINT_COUNT, 9)
+  assert.equal(PAINTS[0].colours, null, 'paint 0 is the side\'s own colour')
+  const looks = new Set(PAINTS.slice(1).map((p) => `${p.colours.livery}/${p.colours.dark}`))
+  assert.equal(looks.size, 8, 'no two schemes alike')
+  assert.deepEqual(coloursOf(1, 0), coloursOf(1), 'unpainted is the side\'s colour')
+  assert.deepEqual(coloursOf(0, 3), coloursOf(1, 3), 'a scheme looks the same on either side')
+  for (const bad of [-1, 9, 2.6e9, 'x', null]) assert.ok(normalizePaint(bad) >= 0 && normalizePaint(bad) < PAINT_COUNT)
+
+  // A setup's paints land on the cars; any left out wear their side's colour.
+  const set = buildMatch(1, normalizeSetup({ cars: 3, paints: [4, 7] }))
+  assert.deepEqual(set.cars.map((car) => car.paint), [4, 7, 0])
+
+  // Paint is looks only: two matches that differ only in paint play out the same.
+  const a = strip([0, 0])
+  const b = strip([0, 0], {}, [5, 2])
+  assert.deepEqual(b.cars.map((car) => car.paint), [5, 2])
+  const gas = () => keys({ gas: true, fire: true })
+  drive(a, 120, gas)
+  drive(b, 120, gas)
+  assert.equal(b.cars[0].rig.x, a.cars[0].rig.x)
+  assert.equal(b.cars[1].hp, a.cars[1].hp)
+})
+
+test('online, each driver\'s paint rides in the tick after the model', () => {
+  const play = (sender) => {
+    const state = buildMatch(5, normalizeSetup({}))
+    for (let t = 0; t < 3 * TPS + 30; t += 1) {
+      step(state, [0, 1].map((seat) => sender(seat, t)))
+      drainEvents(state)
+    }
+    return state
+  }
+  const paints = [6, 0]
+  const models = [index('striker'), index('hornet')]
+  const state = play((seat, t) => nameBits('Al', t) + modelBits(models[seat], t) + paintBits(paints[seat], t))
+  assert.deepEqual(state.cars.map((car) => car.paint), paints)
+  assert.deepEqual(state.cars.map((car) => car.model), models, 'the model still arrives')
+  assert.deepEqual(play(() => 0).cars.map((car) => car.paint), [0, 0])
+  assert.equal(paintBits(3, NAME_LENGTH), 0)
+  assert.equal(paintBits(3, NAME_LENGTH + 2), 0)
+
+  // Snapshotted and fingerprinted, like the model.
+  const snap = snapshot(state)
+  const before = fingerprint(state)
+  state.cars[0].paint = 2
+  assert.notEqual(fingerprint(state), before)
+  restore(state, snap)
+  assert.equal(state.cars[0].paint, 6)
   assert.equal(fingerprint(state), before)
 })

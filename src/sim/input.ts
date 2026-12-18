@@ -92,5 +92,13 @@ export function modelBits(model: number, tick: number): Input {
   return tick === NAME_LENGTH && model >= 0 ? (model + 1) * (1 << NAME_SHIFT) : 0
 }
 
+/**
+ * And the tick after that, this player's paint job, the same way: its index
+ * plus one (see PAINT_COUNT in cars.ts).
+ */
+export function paintBits(paint: number, tick: number): Input {
+  return tick === NAME_LENGTH + 1 && paint >= 0 ? (paint + 1) * (1 << NAME_SHIFT) : 0
+}
+
 /** The letter an input carries, or 0 for none. */
 export const nameCodeOf = (input: Input): number => Math.floor(input / (1 << NAME_SHIFT)) & NAME_MASK

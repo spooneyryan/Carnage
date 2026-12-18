@@ -16,6 +16,37 @@ export const LIVERY_DARK = ['#8e221b', '#1d4f86', '#1f6526', '#8c7114', '#5a2a8c
 /** What each colour is called, for the results and the score line. */
 export const LIVERY_NAMES = ['Red', 'Blue', 'Green', 'Yellow', 'Purple', 'Orange'] as const
 
+/** A body's two colours: the panels, and the stripes, wings and trim. */
+export interface Colours {
+  livery: string
+  dark: string
+}
+
+/**
+ * The paint jobs a driver can pick in the garage, by the index the match
+ * carries (sim/cars.ts, PAINT_COUNT). The first is no paint at all: the car
+ * wears its side's colour. Any other keeps its side's colour as a glow
+ * underneath, so a painted car still shows whose it is.
+ */
+export const PAINTS: readonly { name: string; colours: Colours | null }[] = [
+  { name: 'Team colours', colours: null },
+  { name: 'Gunmetal', colours: { livery: '#5b646d', dark: '#e0b43a' } },
+  { name: 'Arctic', colours: { livery: '#e6edf2', dark: '#3f86c4' } },
+  { name: 'Midnight', colours: { livery: '#20232e', dark: '#c9a23a' } },
+  { name: 'Toxic', colours: { livery: '#a6e03a', dark: '#1e2b14' } },
+  { name: 'Desert', colours: { livery: '#c2a66c', dark: '#5f5a33' } },
+  { name: 'Flamingo', colours: { livery: '#ef5fa7', dark: '#4b1c5c' } },
+  { name: 'Lagoon', colours: { livery: '#2aa89c', dark: '#f08a3c' } },
+  { name: 'Rust', colours: { livery: '#a8552d', dark: '#3b2a22' } },
+]
+
+/** The colours a car is drawn in: its paint job's, or its side's. */
+export function coloursOf(seat: number, paint = 0): Colours {
+  const scheme = PAINTS[paint]?.colours
+  if (scheme) return scheme
+  return { livery: LIVERIES[seat % LIVERIES.length]!, dark: LIVERY_DARK[seat % LIVERIES.length]! }
+}
+
 function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
   ctx.beginPath()
   ctx.moveTo(x + r, y)
@@ -30,6 +61,8 @@ export interface CarLook {
   seat: number
   /** Which of CAR_MODELS: its body, its size and its gun. The Buggy when left out. */
   model?: number
+  /** Which of PAINTS: its side's colour when 0 or left out. */
+  paint?: number
   steer: number
   mod: Car['mod']
   nitro: boolean
@@ -48,6 +81,27 @@ export function drawCar(ctx: CanvasRenderingContext2D, look: CarLook): void {
   const model = modelOf(look.model ?? 0)
   const half = model.length / 2
   const side = model.width / 2
+  // A painted car glows its side's colour underneath, so it still reads as red or blue.
+  if (look.paint && PAINTS[look.paint]?.colours) {
+    const colour = LIVERIES[look.seat % LIVERIES.length]!
+    ctx.save()
+    ctx.scale(1, (side + 12) / (half + 12))
+    const glow = ctx.createRadialGradient(0, 0, half * 0.6, 0, 0, half + 16)
+    glow.addColorStop(0, colour)
+    glow.addColorStop(1, 'rgba(0,0,0,0)')
+    ctx.globalAlpha = 0.85
+    ctx.fillStyle = glow
+    ctx.beginPath()
+    ctx.arc(0, 0, half + 16, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.restore()
+    // And a ring round it, crisp enough to read at a distance.
+    ctx.strokeStyle = colour
+    ctx.lineWidth = 3
+    ctx.beginPath()
+    ctx.ellipse(0, 0, half + 7, side + 7, 0, 0, Math.PI * 2)
+    ctx.stroke()
+  }
   // Shadow.
   ctx.fillStyle = 'rgba(0,0,0,0.35)'
   roundRect(ctx, -half + 2, -side + 3, model.length + 2, model.width + 2, 9)
@@ -69,7 +123,7 @@ export function drawCar(ctx: CanvasRenderingContext2D, look: CarLook): void {
   }
 
   const drawn = look.sprite ? drawSpriteAsset(ctx, look.sprite, CAR_EXTENT * (model.length / CAR_SPEC_LENGTH)) : false
-  if (!drawn) drawModel(ctx, look.model ?? 0, look.seat, look.steer, look.brake)
+  if (!drawn) drawModel(ctx, look.model ?? 0, coloursOf(look.seat, look.paint), look.steer, look.brake)
 
   // The gun on the bonnet: its own, or three barrels for spread, one aft for reverse.
   const mount = half - 24
@@ -143,32 +197,30 @@ function drawGun(ctx: CanvasRenderingContext2D, style: GunStyle, x: number, time
 export const CAR_EXTENT = 72
 const CAR_SPEC_LENGTH = 68
 
-/** A model's built-in body, nose along +x, in a seat's livery, without its gun. */
-export function drawModel(ctx: CanvasRenderingContext2D, model: number, seat: number, steer = 0, brake = false): void {
+/** A model's built-in body, nose along +x, in these colours, without its gun. */
+export function drawModel(ctx: CanvasRenderingContext2D, model: number, colours: Colours, steer = 0, brake = false): void {
   const spec = modelOf(model)
   const id = spec.id
   // Each body is drawn at a size of its own; fit it to the model's.
   const drawn = DRAWN_AT[id]
   ctx.save()
   if (drawn) ctx.scale(spec.length / drawn[0], spec.width / drawn[1])
-  drawBody(ctx, id, seat, steer, brake)
+  drawBody(ctx, id, colours, steer, brake)
   ctx.restore()
 }
 
 /** Length and width each body below is drawn at, where that is not its model's. */
 const DRAWN_AT: Record<string, [number, number]> = { interceptor: [76, 36], tanker: [84, 40] }
 
-function drawBody(ctx: CanvasRenderingContext2D, id: string, seat: number, steer: number, brake: boolean): void {
-  if (id === 'hornet') drawHornet(ctx, seat, steer, brake)
-  else if (id === 'brute') drawBrute(ctx, seat, steer, brake)
-  else if (id === 'interceptor') drawInterceptor(ctx, seat, steer, brake)
-  else if (id === 'rally') drawRally(ctx, seat, steer, brake)
-  else if (id === 'tanker') drawTanker(ctx, seat, steer, brake)
-  else if (id === 'striker') drawStriker(ctx, seat, steer, brake)
-  else drawBuggy(ctx, seat, steer, brake)
+function drawBody(ctx: CanvasRenderingContext2D, id: string, colours: Colours, steer: number, brake: boolean): void {
+  if (id === 'hornet') drawHornet(ctx, colours, steer, brake)
+  else if (id === 'brute') drawBrute(ctx, colours, steer, brake)
+  else if (id === 'interceptor') drawInterceptor(ctx, colours, steer, brake)
+  else if (id === 'rally') drawRally(ctx, colours, steer, brake)
+  else if (id === 'tanker') drawTanker(ctx, colours, steer, brake)
+  else if (id === 'striker') drawStriker(ctx, colours, steer, brake)
+  else buggyBody(ctx, colours, steer, brake)
 }
-
-const paint = (seat: number) => ({ livery: LIVERIES[seat % LIVERIES.length]!, dark: LIVERY_DARK[seat % LIVERIES.length]! })
 
 /** Four wheels: the back pair fixed, the front pair turned with the steering. */
 function wheels(ctx: CanvasRenderingContext2D, rearX: number, frontX: number, y: number, long: number, wide: number, steer: number): void {
@@ -194,7 +246,11 @@ function lights(ctx: CanvasRenderingContext2D, nose: number, tail: number, y: nu
 
 /** The built-in buggy, nose along +x: what a car with no art of its own looks like. */
 export function drawBuggy(ctx: CanvasRenderingContext2D, seat: number, steer = 0, brake = false): void {
-  const { livery, dark } = paint(seat)
+  buggyBody(ctx, coloursOf(seat), steer, brake)
+}
+
+function buggyBody(ctx: CanvasRenderingContext2D, colours: Colours, steer: number, brake: boolean): void {
+  const { livery, dark } = colours
   wheels(ctx, -17, 17, 18, 16, 10, steer)
   // Body.
   ctx.fillStyle = livery
@@ -217,8 +273,8 @@ export function drawBuggy(ctx: CanvasRenderingContext2D, seat: number, steer = 0
 }
 
 /** A kart: open wheels outside a slim tub, a driver's helmet and a little wing. */
-function drawHornet(ctx: CanvasRenderingContext2D, seat: number, steer: number, brake: boolean): void {
-  const { livery, dark } = paint(seat)
+function drawHornet(ctx: CanvasRenderingContext2D, colours: Colours, steer: number, brake: boolean): void {
+  const { livery, dark } = colours
   wheels(ctx, -15, 15, 13, 13, 7, steer)
   // Axle bars to the wheels.
   ctx.fillStyle = '#3b3f44'
@@ -251,8 +307,8 @@ function drawHornet(ctx: CanvasRenderingContext2D, seat: number, steer: number, 
 }
 
 /** An armoured truck: six fat wheels, plated sides, a bull bar and rivets. */
-function drawBrute(ctx: CanvasRenderingContext2D, seat: number, steer: number, brake: boolean): void {
-  const { livery, dark } = paint(seat)
+function drawBrute(ctx: CanvasRenderingContext2D, colours: Colours, steer: number, brake: boolean): void {
+  const { livery, dark } = colours
   ctx.fillStyle = '#151515'
   for (const wx of [-28, -10]) for (const wy of [-22, 22]) ctx.fillRect(wx - 9, wy - 6, 18, 12)
   for (const wy of [-22, 22]) {
@@ -287,8 +343,8 @@ function drawBrute(ctx: CanvasRenderingContext2D, seat: number, steer: number, b
 }
 
 /** A long wedge: a sharp nose, a bubble canopy, twin stripes and a high wing. */
-function drawInterceptor(ctx: CanvasRenderingContext2D, seat: number, steer: number, brake: boolean): void {
-  const { livery, dark } = paint(seat)
+function drawInterceptor(ctx: CanvasRenderingContext2D, colours: Colours, steer: number, brake: boolean): void {
+  const { livery, dark } = colours
   wheels(ctx, -22, 20, 17, 17, 9, steer)
   ctx.fillStyle = livery
   ctx.beginPath()
@@ -323,8 +379,8 @@ function drawInterceptor(ctx: CanvasRenderingContext2D, seat: number, steer: num
 }
 
 /** A rally hatch: a roof light bar, a door roundel and mud flaps. */
-function drawRally(ctx: CanvasRenderingContext2D, seat: number, steer: number, brake: boolean): void {
-  const { livery, dark } = paint(seat)
+function drawRally(ctx: CanvasRenderingContext2D, colours: Colours, steer: number, brake: boolean): void {
+  const { livery, dark } = colours
   wheels(ctx, -18, 17, 15, 14, 9, steer)
   // Mud flaps.
   ctx.fillStyle = '#2a2a2a'
@@ -359,8 +415,8 @@ function drawRally(ctx: CanvasRenderingContext2D, seat: number, steer: number, b
 }
 
 /** A cab and a big round-ended fuel tank, banded in the livery. */
-function drawTanker(ctx: CanvasRenderingContext2D, seat: number, steer: number, brake: boolean): void {
-  const { livery, dark } = paint(seat)
+function drawTanker(ctx: CanvasRenderingContext2D, colours: Colours, steer: number, brake: boolean): void {
+  const { livery, dark } = colours
   ctx.fillStyle = '#151515'
   for (const wx of [-30, -14]) for (const wy of [-19, 19]) ctx.fillRect(wx - 8, wy - 5, 16, 10)
   for (const wy of [-19, 19]) {
@@ -399,8 +455,8 @@ function drawTanker(ctx: CanvasRenderingContext2D, seat: number, steer: number, 
 }
 
 /** A squat gun platform: wide arches, a big mount ringed in hazard stripes. */
-function drawStriker(ctx: CanvasRenderingContext2D, seat: number, steer: number, brake: boolean): void {
-  const { livery, dark } = paint(seat)
+function drawStriker(ctx: CanvasRenderingContext2D, colours: Colours, steer: number, brake: boolean): void {
+  const { livery, dark } = colours
   wheels(ctx, -18, 17, 17, 15, 10, steer)
   ctx.fillStyle = livery
   ctx.beginPath()
