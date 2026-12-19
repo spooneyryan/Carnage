@@ -2,6 +2,7 @@
 // new rule appears here by being added there. Controls rebinds any key of
 // any key set. Display and sound are this player's own preferences.
 
+import { VIEW_MODES, VIEW_NAMES, normalizeView } from '../render/renderer.js'
 import { RULE_SPECS, cleanName, defaultRules, type Rules } from '../sim/index.js'
 import { ACTIONS, ACTION_LABELS, DEFAULT_BINDINGS, loadBindings, loadRules, preferences, saveBindings, saveRules, type Bindings, type KeySet } from '../store.js'
 import { keyName } from '../controls.js'
@@ -150,7 +151,7 @@ export function buildDisplayTab(host: HTMLElement): void {
     row.append(el('span', { class: 'rule-name' }, label), input, out)
     return row
   }
-  const check = (key: 'shake' | 'fps' | 'minimap', label: string) => {
+  const check = (key: 'shake' | 'fps' | 'minimap' | 'shadows', label: string) => {
     const row = el('label', { class: 'check' })
     const input = el('input', { type: 'checkbox' })
     input.checked = preferences.get(key)
@@ -169,7 +170,15 @@ export function buildDisplayTab(host: HTMLElement): void {
   nameInput.value = preferences.get('name')
   nameInput.addEventListener('change', () => preferences.set('name', cleanName(nameInput.value) || 'Driver'))
   name.append(el('span', {}, 'Your name online'), nameInput)
+  const view = el('label', { class: 'rule' })
+  const viewSelect = el('select', {})
+  for (const mode of VIEW_MODES) viewSelect.append(el('option', { value: mode }, VIEW_NAMES[mode]))
+  viewSelect.value = normalizeView(preferences.get('view'))
+  viewSelect.addEventListener('change', () => preferences.set('view', viewSelect.value))
+  view.append(el('span', { class: 'rule-name' }, 'View (V in a match)'), viewSelect)
   host.append(
+    view,
+    check('shadows', 'Shadows in the 3D views'),
     range('volume', 'Volume', 0, 1, 0.05, (v) => `${Math.round(v * 100)}%`),
     range('engine', 'Engine sound', 0, 1, 0.05, (v) => (v > 0 ? `${Math.round(v * 100)}%` : 'off')),
     range('zoom', 'Camera zoom', 0.5, 1.6, 0.05, (v) => `${v.toFixed(2)}×`),

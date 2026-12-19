@@ -5,6 +5,12 @@
 // keyboard. Each view has its own camera following its own car, and its
 // own screen shake.
 //
+// The same match can be seen from a car instead: `use3d` hands over the 3D
+// scene (render/three/scene.ts, loaded only when asked for), and a view of
+// 'chase' or 'cockpit' draws through it. What makes the sounds, the smoke and
+// the shake is shared; only the picture changes, so a player can switch
+// between the three in the middle of a match.
+//
 // Between fixed ticks the cars are drawn where they would be part-way to
 // the next one (`capture` after every step, `alpha` at draw time), so motion
 // is smooth on a display faster than sixty hertz.
@@ -21,6 +27,13 @@ import { createEffects, type Effects } from './effects.js'
 import { createEngineSound } from './engine.js'
 import { createSounds, type Sounds } from './sounds.js'
 import { createTerrain, type Terrain } from './terrain.js'
+import type { Projector, Scene3d } from './three/scene.js'
+
+/** How a match is looked at: from above, from behind the car, or from its driver's seat. */
+export type ViewMode = 'top' | 'chase' | 'cockpit'
+export const VIEW_MODES: readonly ViewMode[] = ['top', 'chase', 'cockpit']
+export const VIEW_NAMES: Record<ViewMode, string> = { top: 'Top-down', chase: 'Chase camera', cockpit: 'Cockpit' }
+export const normalizeView = (value: unknown): ViewMode => (VIEW_MODES.includes(value as ViewMode) ? (value as ViewMode) : 'top')
 
 export interface View {
   /** The seat this view follows. */
@@ -47,6 +60,10 @@ export interface RenderOptions {
   engine: number
   /** Held to pull every view back to the whole arena (Tab). */
   overview: boolean
+  /** From above when left out. The 3D views fall back to it until `use3d` has been given a scene. */
+  view?: ViewMode
+  /** Real shadows in the 3D views; a dark patch under each car when off. */
+  shadows?: boolean
 }
 
 /** Below this zoom a car is a few pixels long, so each also gets a marker in its colour. */
@@ -62,6 +79,8 @@ export interface Renderer {
   useWorkshop(workshop: Workshop): void
   /** Car art from the other machine, by seat, over the workshop's; a hole keeps the workshop's. */
   useOnlineArt(art: readonly (SpriteAsset | null | undefined)[]): void
+  /** The 3D scene, once it has loaded; null takes it away again. */
+  use3d(scene: Scene3d | null): void
   /** In-match looking round, per seat's view; forgotten when the next match starts. */
   zoomView(seat: number, steps: number): void
   resetView(seat: number): void
@@ -112,6 +131,9 @@ export function createRenderer(): Renderer {
   let carSprites: [SpriteAsset | null, SpriteAsset | null] = [null, null]
   let onlineArt: readonly (SpriteAsset | null | undefined)[] = []
   let time = 0
+  let scene3d: Scene3d | null = null
+  /** Whether the last frame was drawn in 3D: looking round goes to whichever is showing. */
+  let in3d = false
 
   const pose = (car: Car): Pose => ({ x: car.rig.x, y: car.rig.y, heading: car.rig.heading })
 
@@ -128,7 +150,9 @@ export function createRenderer(): Renderer {
 
   /** Shake the camera following `seat` by up to `amount`, when shaking is on. */
   function kick(seat: number, amount: number): void {
-    if (shakeOn && amount > 0) cameraFor(seat).kick(amount)
+    if (!shakeOn || amount <= 0) return
+    cameraFor(seat).kick(amount)
+    scene3d?.kick(seat, amount)
   }
 
   function poseAt(state: State, seat: number, alpha: number): Pose {
@@ -203,6 +227,7 @@ export function createRenderer(): Renderer {
       look.clear()
       wheels.clear()
       effects.clear()
+      scene3d?.reset()
     },
 
     capture(state) {
@@ -267,6 +292,7 @@ export function createRenderer(): Renderer {
             if (event.size === 'car') effects.burst('big', event.x, event.y, 0.7)
             effects.scorch(event.x, event.y, event.size === 'big' ? 120 : event.size === 'car' ? 90 : 60)
             for (let i = 0; i < 10; i += 1) effects.puff(event.x, event.y, 'smoke', (Math.random() - 0.5) * 200, (Math.random() - 0.5) * 200, 14)
+            scene3d?.flash(event.x, event.y, event.size === 'big' ? 7 : event.size === 'car' ? 6 : 4)
             const volume = loudness(views, state, event.x, event.y)
             sounds.play(event.size === 'car' ? 'wreck' : 'boom', volume)
             for (const view of views) {
@@ -385,8 +411,51 @@ export function createRenderer(): Renderer {
         if (car.burning > 0 && Math.random() < dt * 45) effects.puff(rig.x + (Math.random() - 0.5) * 50, rig.y + (Math.random() - 0.5) * 40, 'fire', 0, -30, 6 + Math.random() * 5)
         if (car.stalled > 0 && Math.random() < dt * 20) effects.sparks(rig.x + c * 14, rig.y + s * 14, 2, '#7ad8ff')
       }
+      // A missile trails smoke.
+      if (dt > 0) {
+        for (const missile of state.missiles) {
+          if (Math.random() < 0.8) effects.puff(missile.x - Math.cos(missile.heading) * 16, missile.y - Math.sin(missile.heading) * 16, 'smoke', 0, 0, 5)
+        }
+      }
       for (const pulse of pulses) pulse.age += dt
       while (pulses.length > 0 && pulses[0]!.age > 0.6) pulses.shift()
+
+      // From a car: the 3D scene draws the world, and this canvas, on top of it, only what is flat.
+      const mode = options.view ?? 'top'
+      if (scene3d && mode !== 'top' && !options.overview) {
+        in3d = true
+        const projectors = scene3d.render({
+          state,
+          views,
+          dt,
+          time,
+          alpha,
+          view: mode,
+          zoom: options.zoom,
+          shadows: options.shadows ?? true,
+          poseAt: (seat) => poseAt(state, seat, alpha),
+          effects,
+          pulses,
+          lookOf: (seat) => look.get(seat) ?? 1,
+          spriteFor: (car) => (onlineArt[car.seat] !== undefined ? onlineArt[car.seat]! : (carSprites[teamOf(state, car.seat)] ?? null)),
+          pickupArt: (kind) => workshop?.pickups[kind],
+        })
+        for (const projector of projectors) {
+          const view = projector.view
+          // Back from 3D, the top-down camera starts on its car rather than where it was left.
+          placed.delete(view.seat)
+          ctx.save()
+          ctx.beginPath()
+          ctx.rect(view.x, view.y, view.w, view.h)
+          ctx.clip()
+          ctx.clearRect(view.x, view.y, view.w, view.h)
+          drawOverlay3d(ctx, state, projector, (seat) => poseAt(state, seat, alpha), effects, time, mode)
+          ctx.restore()
+          if (options.minimap && terrain) drawMinimap(ctx, state, view, terrain, 0, 0, 0, 0, projector)
+        }
+        return
+      }
+      in3d = false
 
       const budget = { paints: 3 }
       for (const view of views) {
@@ -636,7 +705,6 @@ export function createRenderer(): Renderer {
         }
         for (const missile of state.missiles) {
           if (!visible(missile.x, missile.y, 60)) continue
-          if (Math.random() < 0.8) effects.puff(missile.x - Math.cos(missile.heading) * 16, missile.y - Math.sin(missile.heading) * 16, 'smoke', 0, 0, 5)
           ctx.save()
           ctx.translate(missile.x, missile.y)
           ctx.rotate(missile.heading)
@@ -669,14 +737,17 @@ export function createRenderer(): Renderer {
       cameras.get(seat)?.hold(false)
       // Straight back onto the car, at the Display zoom.
       placed.delete(seat)
+      scene3d?.resetView(seat)
     },
 
     panView(seat, dx, dy) {
-      cameras.get(seat)?.panBy(dx, dy)
+      if (in3d) scene3d?.panView(seat, dx, dy)
+      else cameras.get(seat)?.panBy(dx, dy)
     },
 
     holdView(seat, holding) {
-      cameras.get(seat)?.hold(holding)
+      if (in3d) scene3d?.holdView(seat, holding)
+      else cameras.get(seat)?.hold(holding)
     },
 
     useWorkshop(next) {
@@ -684,10 +755,17 @@ export function createRenderer(): Renderer {
       carSprites = next.cars
       sounds.use(next)
       effects.use(next)
+      scene3d?.refreshArt()
     },
 
     useOnlineArt(art) {
       onlineArt = art
+      scene3d?.refreshArt()
+    },
+
+    use3d(scene) {
+      scene3d = scene
+      if (!scene) in3d = false
     },
   }
 }
@@ -838,7 +916,7 @@ function drawGoal(ctx: CanvasRenderingContext2D, goal: Objective | null, view: V
 
 const PICKUP_DOT: Record<string, string> = { gas: '#ff5a3c', repair: '#55e07a', token: '#ffcf3c' }
 
-function drawMinimap(ctx: CanvasRenderingContext2D, state: State, view: View, terrain: Terrain, cx: number, cy: number, halfW: number, halfH: number): void {
+function drawMinimap(ctx: CanvasRenderingContext2D, state: State, view: View, terrain: Terrain, cx: number, cy: number, halfW: number, halfH: number, eye?: Projector): void {
   const world = state.world
   const width = Math.min(200, view.w * 0.22)
   const height = (width * world.height) / world.width
@@ -900,7 +978,164 @@ function drawMinimap(ctx: CanvasRenderingContext2D, state: State, view: View, te
     ctx.fill()
     ctx.stroke()
   }
-  ctx.strokeStyle = 'rgba(255,255,255,0.6)'
-  ctx.strokeRect(x + (cx - halfW) * k, y + (cy - halfH) * k, halfW * 2 * k, halfH * 2 * k)
+  if (eye) {
+    // In 3D there is no rectangle of ground in view: a wedge from the car, the way the camera faces.
+    const car = state.cars[view.seat]
+    const px = x + (car ? car.rig.x : eye.x) * k
+    const py = y + (car ? car.rig.y : eye.y) * k
+    ctx.fillStyle = 'rgba(255,255,255,0.22)'
+    ctx.strokeStyle = 'rgba(255,255,255,0.6)'
+    ctx.lineWidth = 1
+    ctx.beginPath()
+    ctx.moveTo(px, py)
+    ctx.arc(px, py, 26, eye.yaw - 0.55, eye.yaw + 0.55)
+    ctx.closePath()
+    ctx.fill()
+    ctx.stroke()
+  } else {
+    ctx.strokeStyle = 'rgba(255,255,255,0.6)'
+    ctx.strokeRect(x + (cx - halfW) * k, y + (cy - halfH) * k, halfW * 2 * k, halfH * 2 * k)
+  }
   ctx.restore()
+}
+
+// -- flat things over the 3D picture ---------------------------------------------------
+
+/** An arrow at the edge of a view toward something the camera cannot see, with a line of words beside it. */
+function edgeArrow(ctx: CanvasRenderingContext2D, eye: Projector, x: number, y: number, colour: string, words: string, big: boolean): void {
+  const view = eye.view
+  // Which way it lies from where the camera faces: ahead is up the screen, to its right is right.
+  const dx = x - eye.x
+  const dy = y - eye.y
+  const ahead = dx * Math.cos(eye.yaw) + dy * Math.sin(eye.yaw)
+  const right = -dx * Math.sin(eye.yaw) + dy * Math.cos(eye.yaw)
+  const halfW = view.w / 2 - 30
+  const halfH = view.h / 2 - 30
+  const scale = Math.min(halfW / Math.abs(right || 1), halfH / Math.abs(ahead || 1))
+  const px = view.x + view.w / 2 + right * scale
+  const py = view.y + view.h / 2 - ahead * scale
+  const angle = Math.atan2(-ahead, right)
+  const size = big ? 1 : 0.86
+  ctx.save()
+  ctx.translate(px, py)
+  ctx.save()
+  ctx.rotate(angle)
+  ctx.fillStyle = colour
+  ctx.strokeStyle = '#000'
+  ctx.lineWidth = 2
+  ctx.beginPath()
+  ctx.moveTo(16 * size, 0)
+  ctx.lineTo(-10 * size, -11 * size)
+  ctx.lineTo(-4 * size, 0)
+  ctx.lineTo(-10 * size, 11 * size)
+  ctx.closePath()
+  ctx.fill()
+  ctx.stroke()
+  ctx.restore()
+  ctx.font = '800 12px Bahnschrift, system-ui, sans-serif'
+  ctx.textAlign = 'center'
+  ctx.lineWidth = 3
+  ctx.strokeStyle = 'rgba(0,0,0,0.8)'
+  const lx = -Math.cos(angle) * 30
+  const ly = -Math.sin(angle) * 30 + 4
+  ctx.strokeText(words, lx, ly)
+  ctx.fillStyle = '#fff'
+  ctx.fillText(words, lx, ly)
+  ctx.restore()
+}
+
+function drawOverlay3d(ctx: CanvasRenderingContext2D, state: State, eye: Projector, poseOf: (seat: number) => Pose, effects: Effects, time: number, mode: ViewMode): void {
+  const view = eye.view
+  const me = state.cars[view.seat]
+  const inside = (p: { x: number; y: number; ahead: boolean }, pad: number): boolean => p.ahead && p.x > view.x + pad && p.x < view.x + view.w - pad && p.y > view.y + pad && p.y < view.y + view.h - pad
+  const metres = (x: number, y: number): number => (me ? Math.round(Math.hypot(x - me.rig.x, y - me.rig.y) / 40) : 0)
+
+  // Where the gun points: a small sight out ahead of the bonnet.
+  if (me?.alive) {
+    const at = poseOf(view.seat)
+    const far = eye.toScreen(at.x + Math.cos(at.heading) * 560, at.y + Math.sin(at.heading) * 560, 14)
+    if (inside(far, 0)) {
+      ctx.strokeStyle = mode === 'cockpit' ? 'rgba(255,255,255,0.85)' : 'rgba(255,255,255,0.5)'
+      ctx.lineWidth = 2
+      ctx.beginPath()
+      ctx.arc(far.x, far.y, 7, 0, Math.PI * 2)
+      for (const [ax, ay] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+        ctx.moveTo(far.x + ax * 11, far.y + ay * 11)
+        ctx.lineTo(far.x + ax * 17, far.y + ay * 17)
+      }
+      ctx.stroke()
+    }
+  }
+
+  // Words floating up off things.
+  ctx.textAlign = 'center'
+  ctx.font = '800 20px system-ui, sans-serif'
+  for (const f of effects.floats) {
+    // Words are for what is near: across the arena they would only be clutter.
+    const away = Math.hypot(f.x - eye.x, f.y - eye.y)
+    if (away > 1100) continue
+    const p = eye.toScreen(f.x, f.y, 44 + f.age * 46)
+    if (!inside(p, -60)) continue
+    ctx.font = `800 ${Math.round(Math.max(12, Math.min(22, 6400 / Math.max(1, away))))}px system-ui, sans-serif`
+    ctx.globalAlpha = Math.max(0, 1 - f.age / 1.3)
+    ctx.fillStyle = '#000'
+    ctx.fillText(f.text, p.x + 2, p.y + 2)
+    ctx.fillStyle = f.colour
+    ctx.fillText(f.text, p.x, p.y)
+  }
+  ctx.globalAlpha = 1
+
+  // The other cars: a name and a tick over each in sight, an arrow at the edge for each that is not.
+  for (const car of state.cars) {
+    if (car.seat === view.seat || !car.alive) continue
+    const at = poseOf(car.seat)
+    const p = eye.toScreen(at.x, at.y, 58)
+    const foe = !sameSide(state, car.seat, view.seat)
+    if (inside(p, 20)) {
+      ctx.fillStyle = paint(state, car.seat)
+      ctx.strokeStyle = 'rgba(0,0,0,0.75)'
+      ctx.lineWidth = 2
+      ctx.beginPath()
+      ctx.moveTo(p.x - 6, p.y - 8)
+      ctx.lineTo(p.x + 6, p.y - 8)
+      ctx.lineTo(p.x, p.y)
+      ctx.closePath()
+      ctx.fill()
+      ctx.stroke()
+      if (car.name) {
+        ctx.font = '700 13px Bahnschrift, system-ui, sans-serif'
+        ctx.lineJoin = 'round'
+        ctx.lineWidth = 4
+        ctx.strokeText(car.name, p.x, p.y - 13)
+        ctx.fillText(car.name, p.x, p.y - 13)
+      }
+    } else if (foe) {
+      edgeArrow(ctx, eye, at.x, at.y, paint(state, car.seat), `${metres(at.x, at.y)} m`, true)
+    }
+  }
+
+  // Where this car should be going in the mode.
+  const goal = objectiveFor(state, view.seat)
+  if (goal && goal.what !== 'car') {
+    const words = GOAL_WORDS[goal.what]
+    const p = eye.toScreen(goal.x, goal.y, 70)
+    if (inside(p, 30)) {
+      const py = p.y - Math.abs(Math.sin(time * 4)) * 8
+      ctx.font = '800 12px Bahnschrift, system-ui, sans-serif'
+      ctx.fillStyle = '#ffe27a'
+      ctx.strokeStyle = '#000'
+      ctx.lineWidth = 2
+      ctx.beginPath()
+      ctx.moveTo(p.x - 9, py - 10)
+      ctx.lineTo(p.x + 9, py - 10)
+      ctx.lineTo(p.x, py)
+      ctx.closePath()
+      ctx.fill()
+      ctx.stroke()
+      ctx.strokeText(`${words} ${metres(goal.x, goal.y)} m`, p.x, py - 15)
+      ctx.fillText(`${words} ${metres(goal.x, goal.y)} m`, p.x, py - 15)
+    } else {
+      edgeArrow(ctx, eye, goal.x, goal.y, '#ffe27a', `${words} ${metres(goal.x, goal.y)} m`, false)
+    }
+  }
 }

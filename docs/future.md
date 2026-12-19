@@ -32,6 +32,17 @@ Items 9 to 13 are built: see "Built".
 
 Moved out of the list above when they were done.
 
+- **3D views** (2026-12-19; not from the list). A chase camera and a cockpit
+  beside the top-down view, on the same simulation: V in a match, the View
+  button on a pad, the pause screen and Settings, Display. `src/render/three/`
+  in three.js, loaded the first time it is asked for: the arena as one
+  shaded ground plane and a mesh of rocks, blocks and pits (`ground.ts`), the
+  seven cars as models built from boxes and extruded outlines (`cars.ts`),
+  one shadow map over the arena, and the 2D effects redrawn as billboards and
+  decals (`scene.ts`). Left out: the attract match and the menu's preview
+  stay top-down, a workshop car is its flat art on a slab, and the two halves
+  of a split screen share one choice of view.
+
 - **7, a terrain preview in the editor** (2026-12-13). "The game's look", a
   check box and V: `render/terrain.ts`'s painter, split out as
   `createGroundPainter`, paints the arena into one canvas at up to 16 pixels a

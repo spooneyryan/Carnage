@@ -19,7 +19,8 @@ import { buildGarage, chosenModel, chosenPaint, matchModels } from './garage.js'
 import { createHands, keyName, padSeats, type Hands } from './controls.js'
 import { createViewHud, type ViewHud } from './hud.js'
 import { LIVERY_NAMES, PICKUP_LABELS, drawPickupIcon } from './render/art.js'
-import { createRenderer, type View } from './render/renderer.js'
+import { VIEW_MODES, VIEW_NAMES, createRenderer, normalizeView, type View, type ViewMode } from './render/renderer.js'
+import type { Scene3d } from './render/three/scene.js'
 import { createSession, type OnlineSession } from './net/session.js'
 import {
   GAME_MODES,
@@ -58,6 +59,66 @@ const ctx = display.context
 const renderer = createRenderer()
 const presentation = createPresentation()
 presentation.bindButton($('fullscreen'))
+
+// -- the 3D views ---------------------------------------------------------------------
+//
+// The match can be seen from above, from behind the car or from its driver's
+// seat: V in a match, the button on the pause screen, or Settings, Display.
+// The 3D scene is three.js, a big library, so it is fetched the first time a
+// 3D view is asked for and not before; until it arrives the match carries on
+// from above.
+
+const canvas3d = $<HTMLCanvasElement>('game3d')
+let scene3d: Scene3d | null = null
+let loading3d = false
+
+function sizeScene(): void {
+  const v = display.viewport
+  scene3d?.resize(v.width, v.height, v.dpr)
+}
+
+function load3d(): void {
+  if (scene3d || loading3d) return
+  loading3d = true
+  import('./render/three/scene.js')
+    .then(({ createScene3d }) => {
+      scene3d = createScene3d(canvas3d)
+      sizeScene()
+      renderer.use3d(scene3d)
+    })
+    .catch((error) => {
+      console.error(error)
+      preferences.set('view', 'top')
+      toast('This browser could not start the 3D view: staying with the view from above.', 5000)
+    })
+    .finally(() => {
+      loading3d = false
+    })
+}
+
+const chosenView = (): ViewMode => normalizeView(preferences.get('view'))
+
+function showView(): void {
+  const view = chosenView()
+  $('view-cycle').textContent = `View: ${VIEW_NAMES[view]}`
+  if (view !== 'top') load3d()
+}
+
+function cycleView(): void {
+  const next = VIEW_MODES[(VIEW_MODES.indexOf(chosenView()) + 1) % VIEW_MODES.length]!
+  preferences.set('view', next)
+  showView()
+  toast(`View: ${VIEW_NAMES[next]}${next !== 'top' && !scene3d ? ' (loading…)' : ''}`, 1400)
+}
+$('view-cycle').addEventListener('click', cycleView)
+
+/** Once a visit, a match that starts from above says there are other ways to see it. */
+let viewHinted = false
+function hintView(): void {
+  if (viewHinted || chosenView() !== 'top') return
+  viewHinted = true
+  toast('V changes the view: top-down, chase camera, cockpit', 3600)
+}
 
 type Mode = 'attract' | 'local' | 'cpu' | 'online'
 let mode: Mode = 'attract'
@@ -364,7 +425,10 @@ function layoutViews(): void {
     if (view) huds[i]!.place(view.x, view.y, view.w, view.h)
   }
 }
-display.subscribe(() => layoutViews())
+display.subscribe(() => {
+  layoutViews()
+  sizeScene()
+})
 
 function mountHuds(count: number): void {
   for (const hud of huds) hud.destroy()
@@ -417,6 +481,8 @@ function startMatch(kind: 'local' | 'cpu'): void {
   void renderer.sounds.resume()
   beginLocal(kind, chosenSetup())
   show(null)
+  showView()
+  hintView()
 }
 
 function quitToMenu(): void {
@@ -468,6 +534,7 @@ function ensureSession(): OnlineSession {
         mountHuds(1)
         layoutViews()
         show(null)
+        showView()
         toast(seat === 0 ? 'You are the red car' : 'You are the blue car')
       },
       ended: (reason) => {
@@ -820,6 +887,8 @@ window.addEventListener('keydown', (event) => {
     for (const view of views) renderer.zoomView(view.seat, zoom)
   } else if (event.code === 'Digit0') {
     for (const view of views) renderer.resetView(view.seat)
+  } else if (event.code === 'KeyV') {
+    cycleView()
   } else if (event.code === 'Tab') {
     event.preventDefault()
     overviewHeld = true
@@ -870,6 +939,14 @@ canvas.addEventListener('pointercancel', endDrag)
 
 let frames = 0
 let fpsSince = performance.now()
+/** A gamepad's View button (the small one left of the middle) changes the view, as V does. */
+let viewButtonWas = false
+function pollViewButton(): void {
+  let down = false
+  for (const pad of navigator.getGamepads?.() ?? []) if (pad?.buttons[8]?.pressed) down = true
+  if (down && !viewButtonWas && inMatch()) cycleView()
+  viewButtonWas = down
+}
 const frameCap = createFrameCap({ cap: () => preferences.get('frameCap') })
 
 createLoop({
@@ -893,6 +970,10 @@ createLoop({
       blend = session.alpha
     }
     display.clear('#120e0b')
+    pollViewButton()
+    // The 3D canvas shows only while a 3D view is being drawn on it.
+    const view: ViewMode = mode !== 'attract' && scene3d && !overviewHeld ? chosenView() : 'top'
+    if (canvas3d.hidden !== (view === 'top' || !current)) canvas3d.hidden = view === 'top' || !current
     if (!current) return
     // A finished attract match starts over; a real one shows its result a moment later.
     if (mode === 'attract' && current.over) {
@@ -913,6 +994,8 @@ createLoop({
       volume: muted || mode === 'attract' ? 0 : preferences.get('volume'),
       overview: overviewHeld && mode !== 'attract',
       engine: preferences.get('engine'),
+      view,
+      shadows: preferences.get('shadows'),
     })
     }
     for (let i = 0; i < huds.length; i += 1) {
@@ -1004,6 +1087,7 @@ if (testArena) {
   void renderer.sounds.resume()
   beginLocal('cpu', normalizeSetup({ arena: testArena, mode: preferences.get('mode'), rules: loadRules() }))
   show(null)
+  showView()
   toast(`Test drive: ${testArena.name}. Esc, then Back to the editor, when you are done.`, 5000)
 } else {
   relabel(modeSelect, false)

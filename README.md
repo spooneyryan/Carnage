@@ -201,7 +201,7 @@ shoot one when you are parked beside it.
 Any of them can be changed under **Settings, Controls**. A gamepad works too:
 the right trigger (or A) drives, the left trigger brakes, the left stick or
 the d-pad steers, X or the right bumper fires, Y or the left bumper uses the
-special, and B is the handbrake. Start pauses.
+special, and B is the handbrake. Start pauses, and View changes the view.
 
 The first pad picked up is player 1 (red) and the next player 2, and each
 keeps its player from match to match, through being unplugged and back. A
@@ -217,13 +217,31 @@ B goes back, and left and right change a slider or the ◀ ▶ pickers.
 | F2 | frame rate counter (remembered) |
 | F3 | network stats, online |
 | F11, or the corner button | full screen |
+| V | change the view: top-down, chase camera, cockpit (remembered) |
 | − and = (or the mouse wheel) | zoom the view out and in, during a match |
 | 0 | put the view back on the car, at the Display zoom |
 | Tab, held | see the whole arena |
 | drag the view | look round; it drifts back to the car a moment after letting go |
 
-The zoom keys and Tab give way to any key bound to driving under **Settings,
+The zoom keys, V and Tab give way to any key bound to driving under **Settings,
 Controls**, and the zoom lasts until the match ends.
+
+### Three ways to see it
+
+The same match can be watched from above, as a flat map, or in 3D: from a
+**chase camera** behind your car, or from the **cockpit**. V steps through
+them in a match, as does the View button on a gamepad, the button on the
+pause screen, and **Settings, Display**. Nothing about the match changes with
+the view: it is the same simulation drawn another way, so each player online
+picks their own, and in split screen both halves follow the one choice.
+
+In 3D the rocks stand up as hills, concrete as blocks and pits as holes, the
+minimap shows which way you face, and an arrow at the edge of the view points
+at each car you cannot see. Drag to look round the car, and zoom moves the
+chase camera in and out. Holding Tab still shows the whole arena from above.
+The 3D views need WebGL 2 and load their part of the game the first time they
+are used; **Shadows in the 3D views** under Display turns the shadows off on a
+machine that struggles with them.
 
 ### Settings
 
@@ -232,7 +250,7 @@ time limit and armour to how fast the tank empties, the cars' top speed (up
 to 3×; the extra pays off on tarmac, since grass and dirt hold every car back), how often gas and weapons
 turn up, and each weapon's damage, charges and duration. Online, the host's
 rules are the ones played. **Controls**: click a key to change it. **Display**:
-volume, the engine sound's level (or off), camera zoom, screen shake, the minimap, a frame rate cap (60, 90 or
+volume, the engine sound's level (or off), the view (top-down, chase camera or cockpit) and its shadows, camera zoom, screen shake, the minimap, a frame rate cap (60, 90 or
 120 a second) and your name online. All of it is kept in the browser.
 
 ## Make it your own
@@ -371,13 +389,14 @@ Players on an older tab must reload after a deploy that moves
 | `src/sim/arena.ts`, `src/sim/arenas.ts` | the arena format and the five built-in arenas |
 | `src/bot.ts` | the computer driver |
 | `src/render/` | everything you see and hear. Reads the simulation, never changes it |
+| `src/render/three/` | the 3D views, in [three.js](https://threejs.org): the arena stood up into a mesh, the seven cars as models, and the two cameras. Loaded only when a 3D view is first asked for |
 | `src/menu.css`, `src/art/` | the title poster and the paper menu, cut from the painting in `art/title-and-menu.webp` |
 | `src/net/session.ts` | GameBase's co-op session with rollback |
 | `src/editor/` | the arena editor (`editor/index.html`) |
 | `src/workshop/` | the workshop (`workshop/index.html`) |
 | `src/store.ts` | what is kept between visits: arenas, the workshop, settings, keys |
 | `host/` | the relay server, compiled from the GameBase clone |
-| `tests/` | the simulation against itself, the editor's arithmetic, and two players over simulated bad links |
+| `tests/` | the simulation against itself, the editor's arithmetic, the 3D view's mesh and cameras, and two players over simulated bad links |
 | `demos/` | the GameBase feature demos this project started with, still runnable |
 
 ## Commands

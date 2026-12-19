@@ -41,14 +41,14 @@ export function defaultBurst(slot: BurstSlot): BurstDefinition {
 }
 export const BURST_SCALE: Record<BurstSlot, number> = { small: 1.7, big: 3.2, car: 2.6, spark: 0.45 }
 
-interface Live {
+export interface Live {
   runtime: BurstRuntime
   x: number
   y: number
   scale: number
 }
 
-interface Particle {
+export interface Particle {
   x: number
   y: number
   vx: number
@@ -61,7 +61,7 @@ interface Particle {
   kind: 'smoke' | 'spark' | 'fire'
 }
 
-interface Skid {
+export interface Skid {
   x0: number
   y0: number
   x1: number
@@ -69,14 +69,14 @@ interface Skid {
   age: number
 }
 
-interface Scorch {
+export interface Scorch {
   x: number
   y: number
   r: number
   age: number
 }
 
-interface Float {
+export interface Float {
   x: number
   y: number
   text: string
@@ -100,6 +100,12 @@ export interface Effects {
   drawOver(ctx: CanvasRenderingContext2D): void
   use(workshop: Workshop): void
   clear(): void
+  /** What there is to draw, as it stands, for a renderer that is not the canvas one (the 3D view). */
+  readonly live: readonly Live[]
+  readonly particles: readonly Particle[]
+  readonly skids: readonly Skid[]
+  readonly scorches: readonly Scorch[]
+  readonly floats: readonly Float[]
 }
 
 export function createEffects(): Effects {
@@ -112,6 +118,11 @@ export function createEffects(): Effects {
   const floats: Float[] = []
 
   return {
+    live,
+    particles,
+    skids,
+    scorches,
+    floats,
     burst(slot, x, y, extra = 1) {
       const design = designs.get(slot)
       if (!design) return

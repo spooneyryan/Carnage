@@ -8,6 +8,8 @@
   </head>
   <body>
     <div id="app">
+      <!-- The 3D views draw here, under the game's own canvas, which keeps what is flat. -->
+      <canvas id="game3d" aria-hidden="true" hidden></canvas>
       <canvas id="game" tabindex="0" aria-label="The arena"></canvas>
       <div id="huds"></div>
       <div id="divider" hidden></div>
@@ -138,8 +140,8 @@
           <div id="help-pickups" class="legend"></div>
           <h3>Keys</h3>
           <div id="help-keys"></div>
-          <p class="muted">In a match: − and = (or the mouse wheel) zoom out and in, 0 puts the view back, hold Tab to see the whole arena, and drag to look round.</p>
-          <p class="muted">Esc pauses · M mutes · F2 frame rate · F3 network numbers · F11 full screen. A gamepad works too: triggers drive, sticks steer, X fires, Y uses the special, B is the handbrake, Start pauses. On the screens the d-pad moves, A presses and B goes back.</p>
+          <p class="muted">In a match: <strong>V changes the view</strong> between top-down, a chase camera and the cockpit. − and = (or the mouse wheel) zoom out and in, 0 puts the view back, hold Tab to see the whole arena, and drag to look round.</p>
+          <p class="muted">Esc pauses · M mutes · F2 frame rate · F3 network numbers · F11 full screen. A gamepad works too: triggers drive, sticks steer, X fires, Y uses the special, B is the handbrake, Start pauses, View changes the view. On the screens the d-pad moves, A presses and B goes back.</p>
           <div class="row"><button type="button" data-go="menu" class="primary">Got it</button></div>
         </div>
       </section>
@@ -150,6 +152,7 @@
           <p id="pause-note" class="muted"></p>
           <div class="row">
             <button type="button" id="resume" class="primary">Carry on</button>
+            <button type="button" id="view-cycle" title="Change the view (V)">View: Top-down</button>
             <button type="button" id="quit">Quit to the menu</button>
           </div>
         </div>

@@ -96,6 +96,10 @@ export interface Preferences extends Record<string, unknown> {
   paint: number
   /** Player 2's paint job. */
   paint2: number
+  /** How a match is looked at: 'top', 'chase' or 'cockpit' (render/renderer.ts, ViewMode). */
+  view: string
+  /** Real shadows in the 3D views. */
+  shadows: boolean
 }
 
 export const preferences = defineSettings<Preferences>({
@@ -119,6 +123,8 @@ export const preferences = defineSettings<Preferences>({
     model2: { type: 'number', default: 0, min: 0, max: 6, step: 1 },
     paint: { type: 'number', default: 0, min: 0, max: 8, step: 1 },
     paint2: { type: 'number', default: 0, min: 0, max: 8, step: 1 },
+    view: { type: 'string', default: 'top', maxLength: 10 },
+    shadows: { type: 'boolean', default: true },
   },
 })
 
