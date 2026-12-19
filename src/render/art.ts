@@ -780,6 +780,85 @@ export function drawMine(ctx: CanvasRenderingContext2D, armed: boolean, time: nu
 
 // -- the other ways to win ----------------------------------------------------------
 
+/**
+ * An oil drum seen from above, at the origin, 32 across: red, ribbed, a
+ * hazard flame on the lid. `wear` is how much it has been shot, 0 to 1;
+ * a lit one has flames licking up out of the bung.
+ */
+export function drawBarrel(ctx: CanvasRenderingContext2D, wear: number, lit: boolean, time: number): void {
+  // Shadow, then the drum.
+  ctx.fillStyle = 'rgba(0,0,0,0.35)'
+  ctx.beginPath()
+  ctx.arc(3, 4, 17, 0, Math.PI * 2)
+  ctx.fill()
+  if (lit) {
+    const glow = ctx.createRadialGradient(0, 0, 8, 0, 0, 40)
+    glow.addColorStop(0, `rgba(255,150,40,${0.55 + 0.25 * Math.sin(time * 40)})`)
+    glow.addColorStop(1, 'rgba(255,80,0,0)')
+    ctx.fillStyle = glow
+    ctx.beginPath()
+    ctx.arc(0, 0, 40, 0, Math.PI * 2)
+    ctx.fill()
+  }
+  ctx.fillStyle = '#7a1c12'
+  ctx.beginPath()
+  ctx.arc(0, 0, 16, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.fillStyle = lit && Math.sin(time * 30) > 0 ? '#f0642e' : '#c8321f'
+  ctx.beginPath()
+  ctx.arc(0, 0, 14, 0, Math.PI * 2)
+  ctx.fill()
+  // The ribs of the lid.
+  ctx.strokeStyle = 'rgba(0,0,0,0.3)'
+  ctx.lineWidth = 1.5
+  ctx.beginPath()
+  ctx.arc(0, 0, 11, 0, Math.PI * 2)
+  ctx.stroke()
+  ctx.beginPath()
+  ctx.arc(0, 0, 6.5, 0, Math.PI * 2)
+  ctx.stroke()
+  // The hazard mark: a yellow diamond with a flame in it.
+  ctx.fillStyle = '#f2c230'
+  ctx.beginPath()
+  ctx.moveTo(0, -7)
+  ctx.lineTo(7, 0)
+  ctx.lineTo(0, 7)
+  ctx.lineTo(-7, 0)
+  ctx.closePath()
+  ctx.fill()
+  ctx.fillStyle = '#1e1e1e'
+  ctx.beginPath()
+  ctx.moveTo(0, -4)
+  ctx.quadraticCurveTo(3.5, 0, 2, 3.5)
+  ctx.lineTo(-2, 3.5)
+  ctx.quadraticCurveTo(-3.5, 0, 0, -4)
+  ctx.fill()
+  // The bung.
+  ctx.fillStyle = '#4a4f55'
+  ctx.beginPath()
+  ctx.arc(8, -8, 2.5, 0, Math.PI * 2)
+  ctx.fill()
+  // Bullet holes, more the more it has taken.
+  const holes = Math.min(4, Math.ceil(wear * 4))
+  ctx.fillStyle = '#1a0a06'
+  for (let i = 0; i < holes; i += 1) {
+    const a = 0.9 + i * 1.7
+    ctx.beginPath()
+    ctx.arc(Math.cos(a) * 12, Math.sin(a) * 12, 1.8, 0, Math.PI * 2)
+    ctx.fill()
+  }
+  if (lit) {
+    // Flames out of the bung, flickering.
+    for (let i = 0; i < 3; i += 1) {
+      const f = 0.6 + 0.4 * Math.sin(time * 37 + i * 2.1)
+      ctx.fillStyle = i === 0 ? '#ffd54a' : i === 1 ? '#ff8a2a' : 'rgba(255,60,20,0.8)'
+      ctx.beginPath()
+      ctx.ellipse(8 + (i - 1) * 3, -8 - 6 * f, 3 + i, 6 * f + 2, 0.3 * (i - 1), 0, Math.PI * 2)
+      ctx.fill()
+    }
+  }
+}
+
 /** A wooden crate at the origin, 40 across, edged in its carrier's colour when towed. */
 export function drawCrate(ctx: CanvasRenderingContext2D, carrier: number): void {
   ctx.fillStyle = 'rgba(0,0,0,0.35)'

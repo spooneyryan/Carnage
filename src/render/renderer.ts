@@ -13,7 +13,7 @@ import { createViewCamera, type ViewCamera } from '@ccllc/arcade/render'
 import type { SpriteAsset } from '@ccllc/arcade/sprite'
 import { BASE_RADIUS, PAD_RADIUS, TILE, TPS, maxHp, objectiveFor, sameSide, teamOf, type Car, type GameEvent, type Objective, type PickupKind, type State } from '../sim/index.js'
 import type { Workshop } from '../store.js'
-import { LIVERIES, PICKUP_LABELS, drawBase, drawCar, drawCrate, drawFlag, drawMine, drawPad, drawPickup } from './art.js'
+import { LIVERIES, PICKUP_LABELS, drawBarrel, drawBase, drawCar, drawCrate, drawFlag, drawMine, drawPad, drawPickup } from './art.js'
 
 /** A seat's colour: its side's, so teammates match and every car in a free-for-all has its own. */
 const paint = (state: State, seat: number): string => LIVERIES[teamOf(state, seat) % LIVERIES.length]!
@@ -277,6 +277,10 @@ export function createRenderer(): Renderer {
             }
             break
           }
+          case 'lit':
+            effects.sparks(event.x, event.y, 10, '#ffb23c')
+            sounds.play('flame', 0.6 * loudness(views, state, event.x, event.y))
+            break
           case 'pickup': {
             const label = PICKUP_LABELS[event.kind as PickupKind]
             const colour = event.kind === 'gas' ? '#ff7a5c' : event.kind === 'repair' ? '#7cf09a' : event.kind === 'token' ? '#ffcf3c' : '#ffe27a'
@@ -478,6 +482,13 @@ export function createRenderer(): Renderer {
           ctx.save()
           ctx.translate(pickup.x, pickup.y + Math.sin(t * 3 + pickup.id) * 3)
           drawPickup(ctx, pickup.kind, t + pickup.id, pickup.shrine, workshop?.pickups[pickup.kind])
+          ctx.restore()
+        }
+        for (const barrel of state.barrels) {
+          if (barrel.down > 0 || !visible(barrel.x, barrel.y, 50)) continue
+          ctx.save()
+          ctx.translate(barrel.x, barrel.y)
+          drawBarrel(ctx, 1 - Math.max(0, barrel.hp) / state.rules.barrelHp, barrel.fuse > 0, t)
           ctx.restore()
         }
         for (const m of state.mines) {
@@ -858,6 +869,10 @@ function drawMinimap(ctx: CanvasRenderingContext2D, state: State, view: View, te
   for (const pad of state.pads) {
     ctx.fillStyle = pad.owner >= 0 ? paint(state, pad.owner) : '#9c968c'
     ctx.fillRect(x + pad.x * k - 3.5, y + pad.y * k - 3.5, 7, 7)
+  }
+  ctx.fillStyle = '#d8402c'
+  for (const barrel of state.barrels) {
+    if (barrel.down === 0) ctx.fillRect(x + barrel.x * k - 1.5, y + barrel.y * k - 1.5, 3, 3)
   }
   for (const crate of state.crates) {
     ctx.fillStyle = '#c08a4a'

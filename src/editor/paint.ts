@@ -207,6 +207,7 @@ const SPOT_NAMES: Record<SpotKind, string> = {
   base1: 'red base',
   base2: 'blue base',
   pad: 'control pad',
+  barrel: 'barrel',
 }
 
 /** What is wrong with an arena, worst first. An empty list means it is ready. */

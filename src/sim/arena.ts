@@ -67,8 +67,8 @@ const BY_CHAR = new Map(GROUND.map((kind, index) => [kind.char, index]))
 export const PIT = BY_CHAR.get('p')!
 export const groundIndex = (char: string): number => BY_CHAR.get(char) ?? 0
 
-export type SpotKind = 'power' | 'gas' | 'shrine' | 'token' | 'crate' | 'base1' | 'base2' | 'pad'
-export const SPOT_KINDS: readonly SpotKind[] = ['power', 'gas', 'shrine', 'token', 'crate', 'base1', 'base2', 'pad']
+export type SpotKind = 'power' | 'gas' | 'shrine' | 'token' | 'crate' | 'base1' | 'base2' | 'pad' | 'barrel'
+export const SPOT_KINDS: readonly SpotKind[] = ['power', 'gas', 'shrine', 'token', 'crate', 'base1', 'base2', 'pad', 'barrel']
 /** Kinds an arena has at most one of: placing another moves it. */
 export const SINGLE_SPOTS: readonly SpotKind[] = ['base1', 'base2']
 
@@ -255,6 +255,8 @@ export interface ArenaWorld {
   bases: [Spot, Spot]
   /** The control pads of a bases match. */
   pads: Spot[]
+  /** Where an explosive barrel stands, in every mode. */
+  barrels: Spot[]
   /** How many rectangles the ground came to, and how many the track could keep. */
   patches: number
   dropped: number
@@ -348,6 +350,7 @@ export function buildArena(input: unknown): ArenaWorld {
     power: doc.spots.filter((spot) => spot.kind === 'power'),
     gas: doc.spots.filter((spot) => spot.kind === 'gas'),
     shrines: doc.spots.filter((spot) => spot.kind === 'shrine'),
+    barrels: doc.spots.filter((spot) => spot.kind === 'barrel'),
     ...modeSpots(doc, width, height),
     patches: rects.length,
     dropped: rects.length - kept.length,

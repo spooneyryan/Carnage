@@ -22,6 +22,7 @@ import {
   TILE,
   blankArena,
   decodeGround,
+  defaultRules,
   encodeGround,
   groundIndex,
   normalizeArena,
@@ -57,8 +58,8 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string): T => {
 
 // -- tools -----------------------------------------------------------------------
 
-type Tool = 'brush' | 'line' | 'rect' | 'ellipse' | 'fill' | 'pick' | 'car1' | 'car2' | 'power' | 'gas' | 'shrine' | 'token' | 'crate' | 'base1' | 'base2' | 'pad' | 'erase'
-const SPOT_TOOLS: readonly Tool[] = ['power', 'gas', 'shrine', 'token', 'crate', 'base1', 'base2', 'pad']
+type Tool = 'brush' | 'line' | 'rect' | 'ellipse' | 'fill' | 'pick' | 'car1' | 'car2' | 'power' | 'gas' | 'shrine' | 'token' | 'crate' | 'base1' | 'base2' | 'pad' | 'barrel' | 'erase'
+const SPOT_TOOLS: readonly Tool[] = ['power', 'gas', 'shrine', 'token', 'crate', 'base1', 'base2', 'pad', 'barrel']
 
 const TOOLS: ReadonlyArray<{ id: Tool; label: string; key: string }> = [
   { id: 'brush', label: 'Brush', key: 'b' },
@@ -77,6 +78,7 @@ const TOOLS: ReadonlyArray<{ id: Tool; label: string; key: string }> = [
   { id: 'base1', label: 'Red base', key: '3' },
   { id: 'base2', label: 'Blue base', key: '4' },
   { id: 'pad', label: 'Control pad', key: 'p' },
+  { id: 'barrel', label: 'Barrel', key: 'k' },
   { id: 'erase', label: 'Remove spots', key: 'x' },
 ]
 
@@ -89,10 +91,11 @@ const SPOT_STYLE: Record<SpotKind, { fill: string; letter: string }> = {
   base1: { fill: '#e0453a', letter: 'B' },
   base2: { fill: '#3a8ee0', letter: 'B' },
   pad: { fill: '#9c968c', letter: 'P' },
+  barrel: { fill: '#d8402c', letter: 'K' },
 }
 
 /** Rings drawn round the spots that cover ground: the reach of a base, a pad. */
-const SPOT_RING: Partial<Record<SpotKind, number>> = { base1: BASE_RADIUS, base2: BASE_RADIUS, pad: PAD_RADIUS }
+const SPOT_RING: Partial<Record<SpotKind, number>> = { base1: BASE_RADIUS, base2: BASE_RADIUS, pad: PAD_RADIUS, barrel: defaultRules().barrelRadius }
 
 const MAX_SPOTS = 200
 
@@ -1008,7 +1011,7 @@ function runChecks(): void {
   $('counts').textContent =
     `${cols} × ${rows} tiles, ${cols * TILE} × ${rows * TILE} pixels · ` +
     `${count('power')} weapon, ${count('gas')} gas, ${count('shrine')} shrine spots · ` +
-    `${count('token')} token, ${count('crate')} crate, ${count('pad')} pad spots, ${count('base1') + count('base2')} of 2 bases · ` +
+    `${count('token')} token, ${count('crate')} crate, ${count('pad')} pad spots, ${count('base1') + count('base2')} of 2 bases, ${count('barrel')} barrels · ` +
     `${patches.used} patches of ground besides the base${patches.dropped ? `, ${patches.dropped} over the 1000 the cars can feel` : " (the cars feel up to 1000)"}`
 }
 

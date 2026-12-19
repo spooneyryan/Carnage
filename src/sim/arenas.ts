@@ -151,6 +151,10 @@ export function quarryArena(): ArenaDoc {
       spot('base1', 14, 14), spot('base2', 145, 95),
       spot('crate', 60, 30), spot('crate', 100, 80), spot('crate', 110, 42), spot('crate', 50, 68),
       spot('pad', 81, 55), spot('pad', 44, 30), spot('pad', 115, 79), spot('pad', 124, 22), spot('pad', 35, 87),
+      // Barrels, in pairs turned half round the middle too: at the way into the hill, by the car park, in the meadow.
+      ...twins(cols, rows)('barrel', 57, 51), ...twins(cols, rows)('barrel', 57, 59),
+      ...twins(cols, rows)('barrel', 106, 13), ...twins(cols, rows)('barrel', 106, 16),
+      ...twins(cols, rows)('barrel', 36, 31), ...twins(cols, rows)('barrel', 38, 30),
     ],
   })
 }
@@ -205,6 +209,10 @@ export function frozenLakeArena(): ArenaDoc {
       spot('base1', 18, 52), spot('base2', 131, 52),
       spot('crate', 60, 30), spot('crate', 89, 73), spot('crate', 89, 30), spot('crate', 60, 73),
       spot('pad', 75, 52), spot('pad', 40, 52), spot('pad', 109, 52), spot('pad', 55, 16), spot('pad', 94, 87),
+      // Barrels either side of the causeway's end, on the road, and out on the grass.
+      ...twins(cols, rows)('barrel', 72, 23), ...twins(cols, rows)('barrel', 78, 23),
+      ...twins(cols, rows)('barrel', 30, 40), ...twins(cols, rows)('barrel', 31, 42),
+      ...twins(cols, rows)('barrel', 20, 20),
     ],
   })
 }
@@ -278,6 +286,10 @@ export function docksArena(): ArenaDoc {
       spot('base1', 14, 30), spot('base2', cols - 15, rows - 31),
       ...pair('crate', 40, 50), ...pair('crate', 128, 14),
       spot('pad', 80, 55), ...pair('pad', 56, 18), ...pair('pad', 138, 44),
+      // Fuel drums in the container yard, outside the warehouse door and out on the quay.
+      ...pair('barrel', 111, 21), ...pair('barrel', 111, 24),
+      ...pair('barrel', 63, 49), ...pair('barrel', 63, 52),
+      ...pair('barrel', 40, 40), ...pair('barrel', 42, 41),
     ],
   })
 }
@@ -344,6 +356,10 @@ export function redCanyonArena(): ArenaDoc {
       spot('base1', 14, 56), spot('base2', cols - 15, rows - 57),
       ...pair('crate', 44, 50), ...pair('crate', 124, 20),
       spot('pad', 84, 54), ...pair('pad', 40, 66), ...pair('pad', 140, 42),
+      // Barrels in the wash, at the mouth of the slot, and on the dry lake.
+      ...pair('barrel', 54, 39), ...pair('barrel', 55, 37),
+      ...pair('barrel', 62, 58), ...pair('barrel', 64, 59),
+      ...pair('barrel', 24, 30),
     ],
   })
 }
@@ -415,6 +431,10 @@ export function speedwayArena(): ArenaDoc {
       spot('base1', 66, 9), spot('base2', cols - 67, rows - 10),
       ...pair('crate', 34, 30), ...pair('crate', 120, 30),
       spot('pad', 84, 54), ...pair('pad', 50, 52), ...pair('pad', 140, 18),
+      // Barrels in the pit lane, by the tower, and on the grass outside the turn.
+      ...pair('barrel', 84, 9), ...pair('barrel', 86, 9),
+      ...pair('barrel', 68, 45), ...pair('barrel', 69, 47),
+      ...pair('barrel', 30, 34), ...pair('barrel', 32, 34),
     ],
   })
 }

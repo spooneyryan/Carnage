@@ -261,6 +261,24 @@ export interface Bomb {
   owner: number
 }
 
+/**
+ * An explosive barrel, standing where the arena put it. Shot to nothing, rammed
+ * hard, caught by the flamethrower or by another blast, it goes up; it stands
+ * again `barrelReturn` seconds later.
+ */
+export interface Barrel {
+  x: number
+  y: number
+  /** Damage it can still take before it goes up. */
+  hp: number
+  /** Ticks until a lit barrel goes up; 0 when it is not lit. */
+  fuse: number
+  /** The seat that set it off: theirs is the blast, and the kill. -1 until somebody does. */
+  owner: number
+  /** Ticks until a blown barrel stands again; 0 while it is standing. */
+  down: number
+}
+
 export interface Slick {
   x: number
   y: number
@@ -287,6 +305,8 @@ export type GameEvent =
   | { type: 'wall'; seat: number; x: number; y: number; speed: number }
   | { type: 'crash'; x: number; y: number; speed: number }
   | { type: 'boom'; x: number; y: number; size: 'small' | 'big' | 'car' }
+  /** A barrel caught: it goes up in a moment. */
+  | { type: 'lit'; x: number; y: number }
   | { type: 'pickup'; seat: number; kind: PickupKind; x: number; y: number }
   | { type: 'spawned'; kind: PickupKind; x: number; y: number }
   | { type: 'special'; seat: number; kind: Special; x: number; y: number }
@@ -336,6 +356,7 @@ export interface Dynamic extends RandomState {
   crates: Crate[]
   flags: Flag[]
   pads: Pad[]
+  barrels: Barrel[]
 }
 
 /** A match: what never changes during it, and what does. */
@@ -479,6 +500,7 @@ export function createMatch(seed: number, setup: MatchSetupLike, world?: ArenaWo
     crates: [],
     flags: [],
     pads: [],
+    barrels: arena.barrels.map((spot) => ({ x: spot.x, y: spot.y, hp: rules.barrelHp, fuse: 0, owner: -1, down: 0 })),
   }
   for (let seat = 0; seat < carCount; seat += 1) {
     const spawn = arena.spawns[seat % arena.spawns.length]!
@@ -590,6 +612,7 @@ export function step(state: State, inputs: readonly Input[]): void {
   tickBombs(state)
   tickMines(state)
   tickSlicks(state)
+  if (state.barrels.length > 0) tickBarrels(state)
   collectPickups(state)
   spawnPickups(state)
   if (state.mode === 'haul') runCrates(state)
@@ -679,6 +702,10 @@ function driveCar(state: State, car: Car, input: Input): void {
     if (report.wall > wall) wall = report.wall
     const hit = collideSolids(rig, tune, world, feel)
     if (hit > wall) wall = hit
+    if (state.barrels.length > 0) {
+      const bump = collideBarrels(state, car, tune)
+      if (bump > wall) wall = bump
+    }
   }
   if (wall > 260) state.events.push({ type: 'wall', seat: car.seat, x: rig.x, y: rig.y, speed: wall })
 
@@ -982,6 +1009,17 @@ function fireFlame(state: State, car: Car): void {
     other.lastHitBy = car.seat
     other.lastHitTick = state.tick
   }
+  // A barrel in the flame catches, and goes up a moment later.
+  for (const barrel of state.barrels) {
+    if (barrel.down > 0 || barrel.fuse > 0) continue
+    const dx = barrel.x - rig.x
+    const dy = barrel.y - rig.y
+    const d = hypot(dx, dy)
+    if (d > rules.flameRange + BARREL_RADIUS) continue
+    if (Math.abs(normalizeAngle(atan2(dy, dx) - rig.heading)) > FLAME_CONE && d > tune.reach + BARREL_RADIUS) continue
+    if (!lineOpen(state.world, rig.x, rig.y, barrel.x, barrel.y)) continue
+    light(state, barrel, car.seat, BARREL_CATCH)
+  }
   const c = cos(rig.heading)
   const s = sin(rig.heading)
   state.events.push({ type: 'flame', seat: car.seat, x: rig.x + c * NOSE, y: rig.y + s * NOSE, angle: rig.heading })
@@ -1077,6 +1115,7 @@ function moveBullets(state: State): void {
         continue outer
       }
       if (state.crates.length > 0 && shootCrate(state, bullet)) continue outer
+      if (state.barrels.length > 0 && shootBarrel(state, bullet)) continue outer
       for (const car of state.cars) {
         if (!car.alive || sameSide(state, car.seat, bullet.owner)) continue
         if (inCar(state, car, bullet.x, bullet.y, 3)) {
@@ -1124,6 +1163,7 @@ function moveMissiles(state: State): void {
     missile.life -= 1
     let burst = missile.life <= 0 || solidAt(state.world, missile.x, missile.y)
     for (const car of state.cars) if (!burst && car.alive && !sameSide(state, car.seat, missile.owner) && inCar(state, car, missile.x, missile.y, 6)) burst = true
+    if (!burst && barrelAt(state, missile.x, missile.y, 6)) burst = true
     if (burst) {
       explode(state, missile.x, missile.y, 110, state.rules.missileDamage, missile.owner, 'small')
       continue
@@ -1195,6 +1235,11 @@ function tickSlicks(state: State): void {
 /** Damage falling off to nothing at the edge, and a shove outwards. Hurts its owner too, at half. */
 function explode(state: State, x: number, y: number, radius: number, damage: number, owner: number, size: 'small' | 'big'): void {
   state.events.push({ type: 'boom', x, y, size })
+  // A blast sets off every barrel it reaches, a beat later, so a row of them goes up in turn.
+  for (const barrel of state.barrels) {
+    if (barrel.down > 0 || barrel.fuse > 0) continue
+    if (hypot(barrel.x - x, barrel.y - y) < radius + BARREL_RADIUS) light(state, barrel, owner, BARREL_CHAIN)
+  }
   // A blast cuts every line it reaches that is not its owner's.
   for (const crate of state.crates) {
     if (crate.carrier < 0 || sameSide(state, crate.carrier, owner)) continue
@@ -1216,6 +1261,102 @@ function explode(state: State, x: number, y: number, radius: number, damage: num
     car.rig.vx += nx * push
     car.rig.vy += ny * push
     car.rig.w += (car.seat % 2 === 0 ? 1 : -1) * 6 * share
+  }
+}
+
+// -- barrels -----------------------------------------------------------------------
+
+/** A barrel's size: 32 across. */
+export const BARREL_RADIUS = 16
+/** Ticks between one barrel's blast and the next one along going up. */
+const BARREL_CHAIN = 9
+/** Ticks a barrel burns once the flamethrower or a ram has caught it. */
+const BARREL_CATCH = 40
+/** How hard a car must hit a barrel, in px/s, to set it off. */
+const BARREL_RAM = 380
+
+/** Set a standing barrel burning: it goes up in `fuse` ticks, for `owner`. */
+function light(state: State, barrel: Barrel, owner: number, fuse: number): void {
+  if (barrel.down > 0 || barrel.fuse > 0) return
+  barrel.fuse = fuse
+  if (owner >= 0) barrel.owner = owner
+  state.events.push({ type: 'lit', x: barrel.x, y: barrel.y })
+}
+
+/** A standing barrel within `pad` of a point, if there is one. */
+function barrelAt(state: State, x: number, y: number, pad: number): Barrel | undefined {
+  const reach = BARREL_RADIUS + pad
+  for (const barrel of state.barrels) {
+    if (barrel.down > 0) continue
+    const dx = x - barrel.x
+    const dy = y - barrel.y
+    if (dx * dx + dy * dy <= reach * reach) return barrel
+  }
+  return undefined
+}
+
+/** A bullet that meets a barrel stops in it and takes its damage off. */
+function shootBarrel(state: State, bullet: Bullet): boolean {
+  const barrel = barrelAt(state, bullet.x, bullet.y, 2)
+  if (!barrel) return false
+  state.events.push({ type: 'hit', seat: -1, by: bullet.owner, x: bullet.x, y: bullet.y, damage: 0 })
+  if (barrel.fuse > 0) return true
+  barrel.hp -= bullet.damage
+  barrel.owner = bullet.owner
+  if (barrel.hp <= 0) light(state, barrel, bullet.owner, 1)
+  return true
+}
+
+/**
+ * Barrels stand like rock: a car bounces off one. Hit hard enough, the
+ * barrel catches, and whoever hit it owns the blast it is about to make.
+ */
+function collideBarrels(state: State, car: Car, tune: RacingTune): number {
+  const rig = car.rig
+  let hardest = 0
+  for (const barrel of state.barrels) {
+    if (barrel.down > 0) continue
+    for (let disc = 0; disc < 2; disc += 1) {
+      const along = disc === 0 ? tune.reach : -tune.reach
+      const cx = rig.x + cos(rig.heading) * along
+      const cy = rig.y + sin(rig.heading) * along
+      const dx = cx - barrel.x
+      const dy = cy - barrel.y
+      const touch = tune.radius + BARREL_RADIUS
+      const d2 = dx * dx + dy * dy
+      if (d2 >= touch * touch) continue
+      const d = Math.sqrt(d2)
+      const nx = d > 1e-6 ? dx / d : 1
+      const ny = d > 1e-6 ? dy / d : 0
+      const hit = resolveFixed(rig, tune, barrel.x + nx * BARREL_RADIUS, barrel.y + ny * BARREL_RADIUS, nx, ny, touch - d, state.feel.wallBounce, state.feel.wallFriction)
+      if (hit > hardest) hardest = hit
+      if (hit > BARREL_RAM) light(state, barrel, car.seat, BARREL_CATCH / 2)
+    }
+  }
+  return hardest
+}
+
+/** Burn down lit fuses, blow up those that run out, and stand blown barrels up again. */
+function tickBarrels(state: State): void {
+  const { rules } = state
+  for (const barrel of state.barrels) {
+    if (barrel.down > 0) {
+      barrel.down -= 1
+      // Not on top of a car: it waits for the spot to clear.
+      if (barrel.down === 0) {
+        for (const car of state.cars) if (car.alive && inCar(state, car, barrel.x, barrel.y, BARREL_RADIUS + 6)) barrel.down = TPS / 2
+        if (barrel.down === 0) {
+          barrel.hp = rules.barrelHp
+          barrel.owner = -1
+        }
+      }
+      continue
+    }
+    if (barrel.fuse === 0) continue
+    barrel.fuse -= 1
+    if (barrel.fuse > 0) continue
+    barrel.down = Math.round(rules.barrelReturn * TPS)
+    explode(state, barrel.x, barrel.y, rules.barrelRadius, rules.barrelDamage, barrel.owner, 'big')
   }
 }
 
@@ -2088,6 +2229,7 @@ export function snapshot(state: State): Snap {
     crates: state.crates,
     flags: state.flags,
     pads: state.pads,
+    barrels: state.barrels,
   })
 }
 
@@ -2154,6 +2296,12 @@ export function fingerprint(state: State): number {
     h = mixInt(h, pad.owner)
     h = mixInt(h, pad.by)
     h = mixInt(h, pad.progress)
+  }
+  for (const barrel of state.barrels) {
+    h = mixFloat(h, barrel.hp)
+    h = mixInt(h, barrel.fuse)
+    h = mixInt(h, barrel.owner)
+    h = mixInt(h, barrel.down)
   }
   return h >>> 0
 }

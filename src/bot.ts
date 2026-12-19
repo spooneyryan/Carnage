@@ -9,7 +9,7 @@
 import { PIT, TILE, tileAt, type ArenaWorld } from './sim/arena.js'
 import { pack, type Input } from './sim/input.js'
 import { distanceField, routeMap, waypoint } from './route.js'
-import { CAR_SPEC, PAD_RADIUS, maxHp, nearestFoe, objectiveFor, tuneOf, type Car, type State } from './sim/sim.js'
+import { BARREL_RADIUS, CAR_SPEC, PAD_RADIUS, maxHp, nearestFoe, objectiveFor, tuneOf, type Barrel, type Car, type State } from './sim/sim.js'
 import { GUN_STYLES, modelOf } from './sim/cars.js'
 
 export interface Bot {
@@ -59,11 +59,15 @@ function openOr(world: ArenaWorld, point: { x: number; y: number }, fallback: { 
 }
 
 /** How far the way is clear along an angle, up to `reach`. */
-function clearance(world: ArenaWorld, car: Car, angle: number, reach: number): number {
+function clearance(world: ArenaWorld, barrels: readonly Barrel[], car: Car, angle: number, reach: number): number {
   const c = Math.cos(angle)
   const s = Math.sin(angle)
   for (let d = 30; d <= reach; d += TILE / 2) {
-    if (blocked(world, car.rig.x + c * d, car.rig.y + s * d)) return d
+    const x = car.rig.x + c * d
+    const y = car.rig.y + s * d
+    if (blocked(world, x, y)) return d
+    // A barrel is rock you can blow up on: give it room.
+    for (const barrel of barrels) if (barrel.down === 0 && Math.hypot(barrel.x - x, barrel.y - y) < BARREL_RADIUS + 26) return d
   }
   return reach
 }
@@ -153,10 +157,10 @@ export function createBot(seat: number, skill = 1): Bot {
       // with no route, and a last word close to a wall with one.
       // A faster car looks further ahead for walls: it is on them sooner.
       const look = Math.round(220 * Math.max(1, tuneOf(state, me).topSpeed / (CAR_SPEC.topSpeed * rules.carSpeed)))
-      const ahead = clearance(world, me, rig.heading, look)
+      const ahead = clearance(world, state.barrels, me, rig.heading, look)
       if (ahead < (way ? 100 : look)) {
-        const left = clearance(world, me, rig.heading - 0.6, look)
-        const right = clearance(world, me, rig.heading + 0.6, look)
+        const left = clearance(world, state.barrels, me, rig.heading - 0.6, look)
+        const right = clearance(world, state.barrels, me, rig.heading + 0.6, look)
         want = rig.heading + (right >= left ? 0.9 : -0.9)
       }
       const turn = wrap(want - rig.heading)
@@ -198,6 +202,15 @@ export function createBot(seat: number, skill = 1): Bot {
           for (const crate of state.crates) {
             if (crate.carrier !== foe.seat) continue
             if (shootAt(crate.x, crate.y, crate.vx, crate.vy, 900)) fire = true
+          }
+        }
+        // A barrel by them, and far enough from us: shoot it instead.
+        if (!fire && me.mod !== 'flame') {
+          for (const barrel of state.barrels) {
+            if (barrel.down > 0 || barrel.fuse > 0) continue
+            if (Math.hypot(barrel.x - foe.rig.x, barrel.y - foe.rig.y) > rules.barrelRadius * 0.6) continue
+            if (Math.hypot(barrel.x - rig.x, barrel.y - rig.y) < rules.barrelRadius + 80) continue
+            if (shootAt(barrel.x, barrel.y, 0, 0, 1000)) fire = true
           }
         }
         // Missiles steer themselves but not through rock: keep them for a clear line.

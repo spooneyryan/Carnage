@@ -175,6 +175,18 @@ and fill again after they are emptied.
 
 Ramming hurts too, both ways, in proportion to how hard you hit.
 
+**Explosive barrels** stand about every arena, red drums with a hazard flame
+on the lid. Shoot one (three machine-gun rounds, or a single cannon shell)
+and it goes up, hurting every car within 170 pixels: 50 at the middle,
+falling to nothing at the edge. Ram one hard, burn it with the flamethrower
+or catch it in another blast and it catches, burns for a moment, and goes up
+too, so a row of barrels goes off one after another. Whoever sets a barrel
+off owns its blast: they get the kill, and like any blast of their own it
+hurts them at half. A barrel stands like rock until then (nudge one and you
+bounce off), and comes back 25 seconds after it blows. Every number is under
+**Settings**, Rules, Barrels. The computer drivers steer round them, and
+shoot one when you are parked beside it.
+
 ### Keys
 
 | | One player | Left car | Right car |
@@ -232,7 +244,8 @@ volume, the engine sound's level (or off), camera zoom, screen shake, the minima
 ten kinds of ground including rock, concrete and pits. Place the two cars'
 starts (drag to aim them), the weapon spots, the gas spots and the shrines,
 and the spots the other ways to win use: tokens, crates, the red and blue
-bases, and control pads. An arena without them still plays every mode, with
+bases, and control pads. **Barrels** (K) go anywhere, with a ring for
+their blast. An arena without them still plays every mode, with
 stand-ins (tokens on the weapon and gas spots, bases at the starts, pads at
 the shrines and the middle).
 A mirror (left to right, top to bottom, four ways or turned half round) gives

@@ -9,7 +9,7 @@
 // the pairing token: two builds that disagree about the rules refuse to pair
 // rather than desync.
 
-export const RULES_VERSION = 8
+export const RULES_VERSION = 9
 
 export interface RuleSpec {
   key: keyof Rules
@@ -64,6 +64,10 @@ export interface Rules {
   empCharges: number
   empSeconds: number
   empRadius: number
+  barrelHp: number
+  barrelDamage: number
+  barrelRadius: number
+  barrelReturn: number
   carSpeed: number
   carGrip: number
   collectToWin: number
@@ -128,6 +132,11 @@ export const RULE_SPECS: readonly RuleSpec[] = [
   { key: 'empCharges', label: 'EMP pulses', group: 'Weapons', min: 1, max: 5, step: 1, default: 1 },
   { key: 'empSeconds', label: 'An EMP stalls for', group: 'Weapons', min: 0.5, max: 5, step: 0.5, default: 1.5, unit: 's' },
   { key: 'empRadius', label: 'EMP reach', group: 'Weapons', min: 150, max: 1000, step: 25, default: 450, unit: 'px' },
+
+  { key: 'barrelHp', label: 'A barrel takes', group: 'Barrels', min: 1, max: 100, step: 1, default: 12, unit: 'damage', help: 'Before it goes up. A ram at speed, the flamethrower or another blast sets one off whatever this is.' },
+  { key: 'barrelDamage', label: 'Barrel damage', group: 'Barrels', min: 5, max: 200, step: 5, default: 50, help: 'At the middle of the blast, falling to nothing at its edge. Whoever set it off takes half, and gets the kill.' },
+  { key: 'barrelRadius', label: 'Barrel blast', group: 'Barrels', min: 40, max: 400, step: 10, default: 170, unit: 'px' },
+  { key: 'barrelReturn', label: 'A barrel comes back after', group: 'Barrels', min: 5, max: 120, step: 5, default: 25, unit: 's' },
 
   { key: 'carSpeed', label: 'Car top speed', group: 'Cars', min: 0.5, max: 3, step: 0.05, default: 1, unit: '×' },
   { key: 'carGrip', label: 'Car grip', group: 'Cars', min: 0.4, max: 2, step: 0.05, default: 1, unit: '×' },
