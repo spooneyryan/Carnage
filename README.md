@@ -389,7 +389,7 @@ Players on an older tab must reload after a deploy that moves
 | `src/sim/arena.ts`, `src/sim/arenas.ts` | the arena format and the five built-in arenas |
 | `src/bot.ts` | the computer driver |
 | `src/render/` | everything you see and hear. Reads the simulation, never changes it |
-| `src/render/three/` | the 3D views, in [three.js](https://threejs.org): the arena stood up into a mesh, the seven cars as models, and the two cameras. Loaded only when a 3D view is first asked for |
+| `src/render/three/` | the 3D views, in [three.js](https://threejs.org), on GameBase's `@ccllc/arcade/view3d`: the arena stood up into a mesh, the seven cars as models, and the two cameras. Loaded only when a 3D view is first asked for |
 | `src/menu.css`, `src/art/` | the title poster and the paper menu, cut from the painting in `art/title-and-menu.webp` |
 | `src/net/session.ts` | GameBase's co-op session with rollback |
 | `src/editor/` | the arena editor (`editor/index.html`) |

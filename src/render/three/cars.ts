@@ -8,6 +8,7 @@
 // are listed as `cabin`, and hidden from that car's own cockpit view.
 
 import * as THREE from 'three'
+import { carMaterials, createCarKit, roundRect, type CarKit } from '@ccllc/arcade/view3d'
 import type { SpriteAsset } from '@ccllc/arcade/sprite'
 import { drawSpriteAsset } from '@ccllc/studio/render'
 import { modelOf, type GunStyle } from '../../sim/index.js'
@@ -37,150 +38,18 @@ export interface CarRig {
   dispose(): void
 }
 
-const GLASS = 0x1b2633
-const TYRE = 0x151515
-const STEEL = 0x9aa3ab
-const GUNMETAL = 0x2b2b2b
+// The parts every car shares, and the kit a body is put together with, are
+// GameBase's (@ccllc/arcade/view3d): this file keeps Carnage's own seven
+// bodies, the workshop's drawn cars and the guns.
+const shared = carMaterials(THREE)
+const glassMaterial = shared.glass
+const steelMaterial = shared.steel
+const gunMaterial = shared.gun
+const greyMaterial = shared.grey
+const whiteMaterial = shared.white
+const headMaterial = shared.head
 
-const tyreMaterial = new THREE.MeshStandardMaterial({ color: TYRE, roughness: 0.9, metalness: 0 })
-const hubMaterial = new THREE.MeshStandardMaterial({ color: 0x70767c, roughness: 0.5, metalness: 0.5 })
-const glassMaterial = new THREE.MeshStandardMaterial({ color: GLASS, roughness: 0.15, metalness: 0.6 })
-const steelMaterial = new THREE.MeshStandardMaterial({ color: STEEL, roughness: 0.4, metalness: 0.7 })
-const gunMaterial = new THREE.MeshStandardMaterial({ color: GUNMETAL, roughness: 0.6, metalness: 0.5 })
-const greyMaterial = new THREE.MeshStandardMaterial({ color: 0x3b3f44, roughness: 0.7, metalness: 0.3 })
-const headMaterial = new THREE.MeshStandardMaterial({ color: 0xfff6c2, emissive: 0xfff0a0, emissiveIntensity: 1.6 })
-const whiteMaterial = new THREE.MeshStandardMaterial({ color: 0xf1f1f1, roughness: 0.5 })
-
-/** Everything a body is put together with: each call adds one part to the car. */
-class Kit {
-  readonly group = new THREE.Group()
-  readonly steered: THREE.Object3D[] = []
-  readonly wheels: { mesh: THREE.Object3D; radius: number }[] = []
-  readonly cabin: THREE.Object3D[] = []
-  readonly owned: (THREE.Material | THREE.BufferGeometry | THREE.Texture)[] = []
-  readonly livery: THREE.MeshStandardMaterial
-  readonly dark: THREE.MeshStandardMaterial
-  readonly plate: THREE.MeshStandardMaterial
-  readonly brake: THREE.MeshStandardMaterial
-
-  constructor(colours: Colours) {
-    this.livery = new THREE.MeshStandardMaterial({ color: colours.livery, roughness: 0.42, metalness: 0.25 })
-    this.dark = new THREE.MeshStandardMaterial({ color: colours.dark, roughness: 0.5, metalness: 0.2 })
-    this.plate = new THREE.MeshStandardMaterial({ color: new THREE.Color(colours.livery).multiplyScalar(0.7), roughness: 0.6, metalness: 0.3 })
-    this.brake = new THREE.MeshStandardMaterial({ color: 0x7a1010, emissive: 0xff2a2a, emissiveIntensity: 0.25 })
-    this.owned.push(this.livery, this.dark, this.plate, this.brake)
-  }
-
-  private add<T extends THREE.Object3D>(part: T, cabin = false): T {
-    part.traverse((o) => {
-      if ((o as THREE.Mesh).isMesh) o.castShadow = true
-    })
-    this.group.add(part)
-    if (cabin) this.cabin.push(part)
-    return part
-  }
-
-  /** A box `long` by `high` by `wide`, its middle at (x, y, z). */
-  box(long: number, high: number, wide: number, x: number, y: number, z: number, material: THREE.Material, cabin = false): THREE.Mesh {
-    const geometry = new THREE.BoxGeometry(long, high, wide)
-    this.owned.push(geometry)
-    const mesh = new THREE.Mesh(geometry, material)
-    mesh.position.set(x, y, z)
-    return this.add(mesh, cabin)
-  }
-
-  /** A flat outline (as the top-down art draws it: x forward, y across) stood up from `y0` to `y0 + high`. */
-  slab(points: readonly (readonly [number, number])[], y0: number, high: number, material: THREE.Material, bevel = 1.5): THREE.Mesh {
-    const shape = new THREE.Shape()
-    points.forEach(([x, y], i) => (i === 0 ? shape.moveTo(x, y) : shape.lineTo(x, y)))
-    shape.closePath()
-    const geometry = new THREE.ExtrudeGeometry(shape, { depth: high - bevel, bevelEnabled: bevel > 0, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 1, steps: 1 })
-    // The outline is in x and y; lay it down so its thickness runs up.
-    geometry.rotateX(-Math.PI / 2)
-    this.owned.push(geometry)
-    const mesh = new THREE.Mesh(geometry, material)
-    mesh.position.y = y0
-    return this.add(mesh)
-  }
-
-  /** A drum along x: `long`, of `radius`, its middle at (x, y, z). */
-  drum(radius: number, long: number, x: number, y: number, z: number, material: THREE.Material, cabin = false): THREE.Mesh {
-    const geometry = new THREE.CylinderGeometry(radius, radius, long, 18)
-    geometry.rotateZ(Math.PI / 2)
-    this.owned.push(geometry)
-    const mesh = new THREE.Mesh(geometry, material)
-    mesh.position.set(x, y, z)
-    return this.add(mesh, cabin)
-  }
-
-  /** A drum standing up. */
-  post(radius: number, high: number, x: number, y: number, z: number, material: THREE.Material, cabin = false): THREE.Mesh {
-    const geometry = new THREE.CylinderGeometry(radius, radius, high, 18)
-    this.owned.push(geometry)
-    const mesh = new THREE.Mesh(geometry, material)
-    mesh.position.set(x, y, z)
-    return this.add(mesh, cabin)
-  }
-
-  ball(radius: number, x: number, y: number, z: number, material: THREE.Material, scale: [number, number, number] = [1, 1, 1], cabin = false): THREE.Mesh {
-    const geometry = new THREE.SphereGeometry(radius, 16, 10)
-    this.owned.push(geometry)
-    const mesh = new THREE.Mesh(geometry, material)
-    mesh.position.set(x, y, z)
-    mesh.scale.set(...scale)
-    return this.add(mesh, cabin)
-  }
-
-  /** One wheel at (x, z), `radius` tall and `wide`; the front ones turn with the steering. */
-  wheel(x: number, z: number, radius: number, wide: number, steers: boolean): void {
-    const pivot = new THREE.Group()
-    pivot.position.set(x, radius, z)
-    const tyre = new THREE.CylinderGeometry(radius, radius, wide, 16)
-    tyre.rotateX(Math.PI / 2)
-    const hub = new THREE.CylinderGeometry(radius * 0.5, radius * 0.5, wide + 0.8, 6)
-    hub.rotateX(Math.PI / 2)
-    this.owned.push(tyre, hub)
-    const roller = new THREE.Group()
-    roller.add(new THREE.Mesh(tyre, tyreMaterial), new THREE.Mesh(hub, hubMaterial))
-    pivot.add(roller)
-    this.add(pivot)
-    if (steers) this.steered.push(pivot)
-    this.wheels.push({ mesh: roller, radius })
-  }
-
-  /** Four wheels: a rear pair and a front pair. */
-  axles(rearX: number, frontX: number, z: number, radius: number, wide: number): void {
-    for (const side of [-z, z]) {
-      this.wheel(rearX, side, radius, wide, false)
-      this.wheel(frontX, side, radius, wide, true)
-    }
-  }
-
-  /** Head lights at the nose and tail lights behind, `z` either side of the middle. */
-  lights(nose: number, tail: number, z: number, y: number): void {
-    for (const side of [-z, z]) {
-      this.box(1.6, 3.5, 6, nose, y, side, headMaterial)
-      this.box(1.6, 3.5, 6, tail, y, side, this.brake)
-    }
-  }
-}
-
-const roundRect = (x: number, y: number, w: number, h: number, r: number): [number, number][] => {
-  const out: [number, number][] = []
-  const corners: [number, number, number][] = [
-    [x + w - r, y + r, -Math.PI / 2],
-    [x + w - r, y + h - r, 0],
-    [x + r, y + h - r, Math.PI / 2],
-    [x + r, y + r, Math.PI],
-  ]
-  for (const [cx, cy, from] of corners) {
-    for (let i = 0; i <= 3; i += 1) {
-      const a = from + (i / 3) * (Math.PI / 2)
-      out.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r])
-    }
-  }
-  return out
-}
+type Kit = CarKit
 
 interface Built {
   /** Where the gun stands. */
@@ -412,7 +281,7 @@ const ringGeometry = new THREE.RingGeometry(0.86, 1, 40).rotateX(-Math.PI / 2)
  */
 export function buildCar(model: number, colours: Colours, side: string, painted: boolean, sprite: SpriteAsset | null): CarRig {
   const spec = modelOf(model)
-  const kit = new Kit(colours)
+  const kit = createCarKit(THREE, colours)
   const built = (sprite && spriteBody(kit, sprite, spec.length, spec.width)) || (BODIES[spec.id] ?? BODIES.buggy!)(kit)
   // Each body is put together at a size of its own; fit it to the model's.
   const sx = built.drawn ? spec.length / built.drawn[0] : 1

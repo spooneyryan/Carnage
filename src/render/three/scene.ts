@@ -20,9 +20,21 @@ import { BASE_RADIUS, GROUND, PAD_RADIUS, TILE, TPS, modelOf, teamOf, type Arena
 import { LIVERIES, PAINTS, coloursOf, drawBase, drawPad, drawPickup } from '../art.js'
 import type { Effects } from '../effects.js'
 import type { View } from '../renderer.js'
+import {
+  createFollowCamera,
+  createGroundPicture,
+  createPool,
+  createStage3d,
+  gritTexture,
+  meshFromData,
+  rgb,
+  seededStream,
+  type FollowCamera,
+  type GroundPicture,
+} from '@ccllc/arcade/view3d'
 import { buildCar, setGun, type CarRig } from './cars.js'
-import { PIT_DEPTH, PIT_KIND, buildHeights, buildWalls } from './ground.js'
-import { CHASE_DISTANCE, chaseShot, cockpitShot, turnToward, type Pose } from './rig.js'
+import { PIT_DEPTH, PIT_KIND, buildHeights, buildWalls, terrainOf } from './ground.js'
+import { CHASE_DISTANCE, type Pose } from './rig.js'
 
 export type View3d = 'chase' | 'cockpit'
 
@@ -77,44 +89,10 @@ export interface Scene3d {
 
 // -- small things ---------------------------------------------------------------------
 
-const rgbCache = new Map<string, [number, number, number]>()
-/** '#rrggbb' as three numbers 0..1, as written (not linear): for the shaders here that put colours straight out. */
-function rgbOf(text: string): [number, number, number] {
-  let found = rgbCache.get(text)
-  if (!found) {
-    const n = parseInt(text.length === 4 ? text.slice(1).replace(/./g, '$&$&') : text.slice(1, 7), 16)
-    found = [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255]
-    if (rgbCache.size > 500) rgbCache.clear()
-    rgbCache.set(text, found)
-  }
-  return found
-}
+/** '#rrggbb' as three numbers 0..1, as written: for the shaders here that put colours straight out. */
+const rgbOf = (text: string): [number, number, number] => rgb(text)
 
 const side = (state: State, seat: number): string => LIVERIES[teamOf(state, seat) % LIVERIES.length]!
-
-/** Things that come and go by the frame: as many as are asked for are shown, the rest hidden. */
-class Pool<T extends THREE.Object3D> {
-  private readonly items: T[] = []
-  private used = 0
-  constructor(private readonly parent: THREE.Object3D, private readonly make: () => T) {}
-  begin(): void {
-    this.used = 0
-  }
-  next(): T {
-    let item = this.items[this.used]
-    if (!item) {
-      item = this.make()
-      this.items.push(item)
-      this.parent.add(item)
-    }
-    item.visible = true
-    this.used += 1
-    return item
-  }
-  end(): void {
-    for (let i = this.used; i < this.items.length; i += 1) this.items[i]!.visible = false
-  }
-}
 
 // -- the ground -----------------------------------------------------------------------
 
@@ -135,18 +113,6 @@ const LOOKS: Record<string, [string, string, string]> = {
   c: ['#80603d', '#6b4f31', '#9a7a52'],
 }
 
-/** A stream of repeatable 0..1 numbers from a seed: the ground looks the same on every visit. Presentation only. */
-function stream(seed: number): () => number {
-  let a = seed >>> 0
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0
-    let t = a
-    t = Math.imul(t ^ (t >>> 15), t | 1)
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
-}
-
 /** One kind of ground as a picture that repeats: the same specks the map from above has, without a seam. */
 function paintDetail(char: string, index: number): Uint8ClampedArray {
   const canvas = document.createElement('canvas')
@@ -163,7 +129,7 @@ function paintDetail(char: string, index: number): Uint8ClampedArray {
       for (const oy of y + h > DETAIL_SPAN ? [0, -DETAIL_SPAN] : [0]) ctx.fillRect((x + ox) * k, (y + oy) * k, w * k, h * k)
     }
   }
-  const next = stream(977 + index * 7919)
+  const next = seededStream(977 + index * 7919)
   // Broad, faint patches first, so a big stretch of one ground is not one flat colour.
   for (let n = 0; n < 46; n += 1) {
     ctx.globalAlpha = 0.09
@@ -296,47 +262,6 @@ function groundMaterial(world: ArenaWorld, anisotropy: number): { material: THRE
   return { material, kinds }
 }
 
-let gritTexture: THREE.CanvasTexture | null = null
-/** A pale, speckled picture that rock and concrete are multiplied by, so a wall is not one flat colour. */
-function grit(): THREE.CanvasTexture {
-  if (gritTexture) return gritTexture
-  const canvas = document.createElement('canvas')
-  canvas.width = 256
-  canvas.height = 256
-  const ctx = canvas.getContext('2d')!
-  ctx.fillStyle = '#e6e6e6'
-  ctx.fillRect(0, 0, 256, 256)
-  const next = stream(4241)
-  for (let n = 0; n < 2600; n += 1) {
-    const v = next()
-    ctx.fillStyle = v < 0.5 ? `rgba(0,0,0,${0.05 + v * 0.3})` : `rgba(255,255,255,${(v - 0.5) * 0.5})`
-    const size = 1 + next() * 5
-    ctx.fillRect(next() * 256, next() * 256, size, size * (0.4 + next()))
-  }
-  // Cracks: a few long dark strokes.
-  ctx.strokeStyle = 'rgba(0,0,0,0.25)'
-  ctx.lineWidth = 1.2
-  for (let n = 0; n < 14; n += 1) {
-    let x = next() * 256
-    let y = next() * 256
-    ctx.beginPath()
-    ctx.moveTo(x, y)
-    for (let step = 0; step < 6; step += 1) {
-      x += (next() - 0.5) * 50
-      y += (next() - 0.3) * 40
-      ctx.lineTo(x, y)
-    }
-    ctx.stroke()
-  }
-  const texture = new THREE.CanvasTexture(canvas)
-  texture.wrapS = THREE.RepeatWrapping
-  texture.wrapT = THREE.RepeatWrapping
-  texture.colorSpace = THREE.SRGBColorSpace
-  texture.anisotropy = 4
-  gritTexture = texture
-  return texture
-}
-
 /** The sky and the light for an arena, from the ground it is mostly made of. */
 function weather(world: ArenaWorld): { zenith: string; horizon: string; sun: string; sunPower: number; skyPower: number } {
   switch (world.doc.base) {
@@ -348,295 +273,19 @@ function weather(world: ArenaWorld): { zenith: string; horizon: string; sun: str
   }
 }
 
-// -- particles: every puff, spark and blast as a square that faces the camera -----------------
-
-const MAX_BILLBOARDS = 5000
-
-class Billboards {
-  readonly mesh: THREE.Mesh
-  private readonly centre = new Float32Array(MAX_BILLBOARDS * 3)
-  private readonly shape = new Float32Array(MAX_BILLBOARDS * 4)
-  private readonly colour = new Float32Array(MAX_BILLBOARDS * 4)
-  private readonly geometry = new THREE.InstancedBufferGeometry()
-  private count = 0
-
-  constructor() {
-    const g = this.geometry
-    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3))
-    g.setIndex([0, 1, 2, 0, 2, 3])
-    for (const [name, array, size] of [['aCentre', this.centre, 3], ['aShape', this.shape, 4], ['aColour', this.colour, 4]] as const) {
-      const attribute = new THREE.InstancedBufferAttribute(array, size)
-      attribute.setUsage(THREE.DynamicDrawUsage)
-      g.setAttribute(name, attribute)
-    }
-    const material = new THREE.ShaderMaterial({
-      transparent: true,
-      depthWrite: false,
-      // One batch for smoke and for fire: colours go out multiplied by their alpha, and a glow keeps what is behind it.
-      blending: THREE.CustomBlending,
-      blendEquation: THREE.AddEquation,
-      blendSrc: THREE.OneFactor,
-      blendDst: THREE.OneMinusSrcAlphaFactor,
-      vertexShader: `
-        attribute vec3 aCentre;
-        attribute vec4 aShape;
-        attribute vec4 aColour;
-        varying vec2 vCorner;
-        varying vec4 vColour;
-        varying float vStyle;
-        void main() {
-          vec4 at = modelViewMatrix * vec4(aCentre, 1.0);
-          at.xy += aShape.xy + position.xy * aShape.z;
-          vCorner = position.xy;
-          vColour = aColour;
-          vStyle = aShape.w;
-          gl_Position = projectionMatrix * at;
-        }`,
-      fragmentShader: `
-        varying vec2 vCorner;
-        varying vec4 vColour;
-        varying float vStyle;
-        void main() {
-          float d = length(vCorner);
-          float a;
-          float glow = 0.0;
-          if (vStyle < 0.5) a = smoothstep(1.0, 0.3, d);
-          else if (vStyle < 1.5) { a = smoothstep(1.0, 0.15, d); glow = 1.0; }
-          else if (vStyle < 2.5) { a = smoothstep(0.12, 0.0, abs(d - 0.86)); glow = 1.0; }
-          else a = step(max(abs(vCorner.x), abs(vCorner.y)), 0.7);
-          a *= vColour.a;
-          if (a < 0.004) discard;
-          gl_FragColor = vec4(vColour.rgb * a, a * (1.0 - glow));
-        }`,
-    })
-    this.mesh = new THREE.Mesh(g, material)
-    this.mesh.frustumCulled = false
-    this.mesh.renderOrder = 10
-  }
-
-  begin(): void {
-    this.count = 0
-  }
-
-  /**
-   * One square at (x, h, z), `size` from its middle to its edge, moved (lx, ly)
-   * across and up the screen. Style 0 is soft smoke, 1 a glow, 2 a ring, 3 a shard.
-   */
-  add(x: number, h: number, z: number, size: number, style: number, colour: string, alpha: number, lx = 0, ly = 0): void {
-    if (this.count >= MAX_BILLBOARDS || alpha <= 0.01 || size <= 0) return
-    const i = this.count
-    this.centre[i * 3] = x
-    this.centre[i * 3 + 1] = h
-    this.centre[i * 3 + 2] = z
-    this.shape[i * 4] = lx
-    this.shape[i * 4 + 1] = ly
-    this.shape[i * 4 + 2] = size
-    this.shape[i * 4 + 3] = style
-    const [r, g, b] = rgbOf(colour)
-    this.colour[i * 4] = r
-    this.colour[i * 4 + 1] = g
-    this.colour[i * 4 + 2] = b
-    this.colour[i * 4 + 3] = Math.min(1, alpha)
-    this.count += 1
-  }
-
-  end(): void {
-    this.geometry.instanceCount = this.count
-    for (const name of ['aCentre', 'aShape', 'aColour']) (this.geometry.getAttribute(name) as THREE.InstancedBufferAttribute).needsUpdate = true
-  }
-}
-
-// -- decals: flat marks on the ground (skids, scorches, slicks, shadows) ---------------------
-
-const MAX_DECALS = 3200
-
-class Decals {
-  readonly mesh: THREE.Mesh
-  private readonly positions = new Float32Array(MAX_DECALS * 12)
-  private readonly uvs = new Float32Array(MAX_DECALS * 8)
-  private readonly colours = new Float32Array(MAX_DECALS * 16)
-  private readonly geometry = new THREE.BufferGeometry()
-  private count = 0
-
-  constructor() {
-    // Two pictures side by side: a disc with a soft rim, and a glow that fades from its middle.
-    const canvas = document.createElement('canvas')
-    canvas.width = 128
-    canvas.height = 64
-    const ctx = canvas.getContext('2d')!
-    const disc = ctx.createRadialGradient(32, 32, 0, 32, 32, 31)
-    disc.addColorStop(0, 'rgba(255,255,255,1)')
-    disc.addColorStop(0.72, 'rgba(255,255,255,1)')
-    disc.addColorStop(1, 'rgba(255,255,255,0)')
-    ctx.fillStyle = disc
-    ctx.fillRect(0, 0, 64, 64)
-    const fade = ctx.createRadialGradient(96, 32, 0, 96, 32, 31)
-    fade.addColorStop(0, 'rgba(255,255,255,1)')
-    fade.addColorStop(1, 'rgba(255,255,255,0)')
-    ctx.fillStyle = fade
-    ctx.fillRect(64, 0, 64, 64)
-    const texture = new THREE.CanvasTexture(canvas)
-    const index: number[] = []
-    for (let i = 0; i < MAX_DECALS; i += 1) index.push(i * 4, i * 4 + 1, i * 4 + 2, i * 4, i * 4 + 2, i * 4 + 3)
-    this.geometry.setIndex(index)
-    for (const [name, array, size] of [['position', this.positions, 3], ['uv', this.uvs, 2], ['color', this.colours, 4]] as const) {
-      const attribute = new THREE.BufferAttribute(array, size)
-      attribute.setUsage(THREE.DynamicDrawUsage)
-      this.geometry.setAttribute(name, attribute)
-    }
-    const material = new THREE.MeshBasicMaterial({ map: texture, vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 })
-    this.mesh = new THREE.Mesh(this.geometry, material)
-    this.mesh.frustumCulled = false
-    this.mesh.renderOrder = 2
-  }
-
-  begin(): void {
-    this.count = 0
-  }
-
-  private put(corners: readonly number[], u0: number, u1: number, colour: string, alpha: number): void {
-    if (this.count >= MAX_DECALS || alpha <= 0.004) return
-    const i = this.count
-    for (let c = 0; c < 4; c += 1) {
-      this.positions[i * 12 + c * 3] = corners[c * 2]!
-      this.positions[i * 12 + c * 3 + 1] = 0.35
-      this.positions[i * 12 + c * 3 + 2] = corners[c * 2 + 1]!
-    }
-    this.uvs.set([u0, 0, u1, 0, u1, 1, u0, 1], i * 8)
-    const [r, g, b] = rgbOf(colour)
-    for (let c = 0; c < 4; c += 1) this.colours.set([r, g, b, alpha], i * 16 + c * 4)
-    this.count += 1
-  }
-
-  /** An ellipse on the ground: a soft-rimmed disc, or (`fade`) a glow thinning from the middle. */
-  blob(x: number, z: number, rx: number, rz: number, turn: number, colour: string, alpha: number, fade = false): void {
-    const c = Math.cos(turn)
-    const s = Math.sin(turn)
-    const at = (px: number, pz: number): [number, number] => [x + px * c - pz * s, z + px * s + pz * c]
-    const corners = [...at(-rx, rz), ...at(rx, rz), ...at(rx, -rz), ...at(-rx, -rz)]
-    this.put(corners, fade ? 0.5 : 0, fade ? 1 : 0.5, colour, alpha)
-  }
-
-  /** A stripe from one point to another, `wide` across: a skid mark. */
-  stripe(x0: number, z0: number, x1: number, z1: number, wide: number, colour: string, alpha: number): void {
-    const dx = x1 - x0
-    const dz = z1 - z0
-    const length = Math.hypot(dx, dz) || 1
-    const nx = (-dz / length) * wide * 0.5
-    const nz = (dx / length) * wide * 0.5
-    // The middle of the disc is solid all the way across.
-    this.put([x0 + nx, z0 + nz, x1 + nx, z1 + nz, x1 - nx, z1 - nz, x0 - nx, z0 - nz], 0.25, 0.25, colour, alpha)
-  }
-
-  end(): void {
-    this.geometry.setDrawRange(0, this.count * 6)
-    for (const name of ['position', 'uv', 'color']) (this.geometry.getAttribute(name) as THREE.BufferAttribute).needsUpdate = true
-  }
-}
-
-/** A picture laid flat on the ground and redrawn as it changes: a base, a pad. */
-class GroundPicture {
-  readonly mesh: THREE.Mesh
-  readonly canvas = document.createElement('canvas')
-  readonly ctx: CanvasRenderingContext2D
-  private readonly texture: THREE.CanvasTexture
-
-  constructor(readonly span: number) {
-    this.canvas.width = 256
-    this.canvas.height = 256
-    this.ctx = this.canvas.getContext('2d')!
-    this.texture = new THREE.CanvasTexture(this.canvas)
-    this.texture.colorSpace = THREE.SRGBColorSpace
-    const geometry = new THREE.PlaneGeometry(span, span).rotateX(-Math.PI / 2)
-    const material = new THREE.MeshBasicMaterial({ map: this.texture, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 })
-    this.mesh = new THREE.Mesh(geometry, material)
-    this.mesh.renderOrder = 1
-  }
-
-  /** Draw with the origin at the middle, in world pixels. */
-  paint(draw: (ctx: CanvasRenderingContext2D) => void): void {
-    const ctx = this.ctx
-    ctx.setTransform(1, 0, 0, 1, 0, 0)
-    ctx.clearRect(0, 0, 256, 256)
-    ctx.setTransform(256 / this.span, 0, 0, 256 / this.span, 128, 128)
-    draw(ctx)
-    this.texture.needsUpdate = true
-  }
-
-  dispose(): void {
-    this.texture.dispose()
-    this.mesh.geometry.dispose()
-    ;(this.mesh.material as THREE.Material).dispose()
-  }
-}
-
 // -- the scene -------------------------------------------------------------------------
-
-interface CameraState {
-  camera: THREE.PerspectiveCamera
-  /** The chase camera's own heading, trailing the car's. */
-  yaw: number
-  placed: boolean
-  /** Looking round by dragging: a turn and a tilt, held, then let go of. */
-  turn: number
-  tilt: number
-  holding: boolean
-  sinceHeld: number
-  shake: number
-  last: Pose
-  matrix: THREE.Matrix4
-}
 
 interface CarEntry {
   rig: CarRig
   key: string
 }
 
-const SUN = new THREE.Vector3(-0.5, 0.82, -0.42).normalize()
-
 export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' })
-  renderer.shadowMap.enabled = true
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap
-  renderer.shadowMap.autoUpdate = false
-  const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy())
-
-  const scene = new THREE.Scene()
-  const hemi = new THREE.HemisphereLight(0xffffff, 0x6b5a48, 1.4)
-  const sun = new THREE.DirectionalLight(0xffffff, 2.8)
-  sun.castShadow = true
-  sun.shadow.mapSize.set(4096, 4096)
-  sun.shadow.bias = -0.0004
-  sun.shadow.normalBias = 1.5
-  scene.add(hemi, sun, sun.target)
-  // A few lamps kept ready for blasts: adding a light mid-match would recompile every shader.
-  const flashes: { light: THREE.PointLight; power: number }[] = []
-  for (let i = 0; i < 3; i += 1) {
-    const light = new THREE.PointLight(0xffb060, 0, 620, 0)
-    scene.add(light)
-    flashes.push({ light, power: 0 })
-  }
-
-  const skyMaterial = new THREE.ShaderMaterial({
-    side: THREE.BackSide,
-    depthWrite: false,
-    depthTest: false,
-    uniforms: { zenith: { value: new THREE.Vector3() }, horizon: { value: new THREE.Vector3() }, sun: { value: SUN } },
-    vertexShader: 'varying vec3 vDir; void main() { vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-    fragmentShader: `
-      uniform vec3 zenith; uniform vec3 horizon; uniform vec3 sun; varying vec3 vDir;
-      void main() {
-        vec3 dir = normalize(vDir);
-        vec3 col = mix(horizon, zenith, pow(clamp(dir.y, 0.0, 1.0), 0.55));
-        float glare = max(0.0, dot(dir, sun));
-        col += vec3(1.0, 0.9, 0.7) * (pow(glare, 400.0) * 1.2 + pow(glare, 12.0) * 0.18);
-        gl_FragColor = vec4(col, 1.0);
-      }`,
-  })
-  const sky = new THREE.Mesh(new THREE.SphereGeometry(8000, 24, 12), skyMaterial)
-  sky.frustumCulled = false
-  sky.renderOrder = -10
-  scene.add(sky)
+  // GameBase's stage (@ccllc/arcade/view3d): the renderer, the sky, the sun and
+  // its one shadow map, three lamps kept ready for blasts, the particles and
+  // the marks on the ground, and a camera per view.
+  const stage = createStage3d(THREE, canvas)
+  const { scene, billboards, decals, anisotropy } = stage
 
   // What an arena is built of, rebuilt when the arena changes.
   const arena = new THREE.Group()
@@ -648,12 +297,18 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
   // What moves.
   const things = new THREE.Group()
   scene.add(things)
-  const billboards = new Billboards()
-  const decals = new Decals()
-  scene.add(billboards.mesh, decals.mesh)
 
   const cars = new Map<number, CarEntry>()
-  const cameras = new Map<number, CameraState>()
+  /** Each view's camera riding with its car: GameBase's createFollowCamera. */
+  const follows = new Map<number, FollowCamera>()
+  const followOf = (seat: number): FollowCamera => {
+    let found = follows.get(seat)
+    if (!found) {
+      found = createFollowCamera()
+      follows.set(seat, found)
+    }
+    return found
+  }
   let artVersion = 0
 
   // Shared shapes and paints for the small things.
@@ -720,9 +375,9 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
     return made
   }
 
-  const bullets = new Pool(things, () => mesh(unit.box, paints.tracerRed))
-  const shells = new Pool(things, () => mesh(unit.ball, paints.shell))
-  const missiles = new Pool(things, () => {
+  const bullets = createPool(things, () => mesh(unit.box, paints.tracerRed))
+  const shells = createPool(things, () => mesh(unit.ball, paints.shell))
+  const missiles = createPool(things, () => {
     const group = new THREE.Group()
     const body = mesh(unit.drum, paints.missile, true)
     body.rotation.z = Math.PI / 2
@@ -739,7 +394,7 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
     group.add(body, nose, flame)
     return group
   })
-  const mines = new Pool(things, () => {
+  const mines = createPool(things, () => {
     const group = new THREE.Group()
     const plate = mesh(unit.drum, paints.mine, true)
     plate.scale.set(10, 5, 10)
@@ -751,7 +406,7 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
     group.add(plate, lamp)
     return group
   })
-  const bombs = new Pool(things, () => {
+  const bombs = createPool(things, () => {
     const group = new THREE.Group()
     const ball = mesh(unit.ball, paints.dark, true)
     ball.scale.setScalar(13)
@@ -767,7 +422,7 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
     group.add(ball, band, lamp)
     return group
   })
-  const crates = new Pool(things, () => {
+  const crates = createPool(things, () => {
     const group = new THREE.Group()
     const box = mesh(unit.box, paints.crate, true)
     box.scale.set(38, 30, 38)
@@ -782,7 +437,7 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
     group.add(box, lid, skirt)
     return group
   })
-  const flags = new Pool(things, () => {
+  const flags = createPool(things, () => {
     const group = new THREE.Group()
     const pole = mesh(unit.drum, paints.pole, true)
     pole.scale.set(1.5, 58, 1.5)
@@ -797,15 +452,15 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
     group.add(pole, cloth, beam)
     return group
   })
-  const pulses = new Pool(things, () => mesh(unit.ring, paints.pulse.clone()))
-  const beams = new Pool(things, () => mesh(unit.beam, beamPaint('#ffffff')))
-  const pickups = new Pool(things, () => new THREE.Sprite())
+  const pulses = createPool(things, () => mesh(unit.ring, paints.pulse.clone()))
+  const beams = createPool(things, () => mesh(unit.beam, beamPaint('#ffffff')))
+  const pickups = createPool(things, () => new THREE.Sprite())
   const pictures: GroundPicture[] = []
   let pictureUse = 0
   const pictureFor = (span: number): GroundPicture => {
     let found = pictures[pictureUse]
     if (!found || found.span !== span) {
-      found = new GroundPicture(span)
+      found = createGroundPicture(THREE, span)
       pictures.splice(pictureUse, 0, found)
       things.add(found.mesh)
     }
@@ -855,43 +510,16 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
     arena.add(floor)
     arenaOwned.push(material, kinds, floor.geometry)
 
-    const data = buildWalls(world)
-    const geometry = new THREE.BufferGeometry()
-    geometry.setAttribute('position', new THREE.BufferAttribute(data.positions, 3))
-    geometry.setAttribute('normal', new THREE.BufferAttribute(data.normals, 3))
-    geometry.setAttribute('color', new THREE.BufferAttribute(data.colors, 3))
-    geometry.setAttribute('uv', new THREE.BufferAttribute(data.uvs, 2))
-    geometry.computeBoundingSphere()
-    const wallMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, map: grit() })
-    const walls = new THREE.Mesh(geometry, wallMaterial)
+    const wallMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, map: gritTexture(THREE) })
+    const walls = meshFromData(THREE, buildWalls(world), wallMaterial)
     walls.castShadow = true
     walls.receiveShadow = true
     arena.add(walls)
-    arenaOwned.push(geometry, wallMaterial)
+    arenaOwned.push(walls.geometry, wallMaterial)
 
-    const air = weather(world)
-    const fogColour = new THREE.Color(air.horizon)
-    scene.fog = new THREE.Fog(fogColour, 1400, 6200)
-    skyMaterial.uniforms.zenith!.value.set(...rgbOf(air.zenith))
-    skyMaterial.uniforms.horizon!.value.set(...rgbOf(air.horizon))
-    hemi.color.set(air.zenith).lerp(new THREE.Color(0xffffff), 0.6)
-    hemi.intensity = air.skyPower
-    sun.color.set(air.sun)
-    sun.intensity = air.sunPower
-
+    stage.weather(weather(world))
     // One shadow map over the whole arena.
-    const reach = Math.hypot(world.width, world.height) / 2 + 300
-    sun.target.position.set(world.width / 2, 0, world.height / 2)
-    sun.position.copy(sun.target.position).addScaledVector(SUN, reach + 600)
-    const lens = sun.shadow.camera
-    lens.left = -reach
-    lens.right = reach
-    lens.top = reach
-    lens.bottom = -reach
-    lens.near = 100
-    lens.far = reach * 2 + 1400
-    lens.updateProjectionMatrix()
-    sun.shadow.needsUpdate = true
+    stage.fitShadow(0, 0, world.width, world.height, 300)
   }
 
   function barrelAt(index: number): { group: THREE.Group; body: THREE.MeshStandardMaterial } {
@@ -916,15 +544,6 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
       found = { group, body }
       barrels[index] = found
       things.add(group)
-    }
-    return found
-  }
-
-  function cameraFor(seat: number): CameraState {
-    let found = cameras.get(seat)
-    if (!found) {
-      found = { camera: new THREE.PerspectiveCamera(62, 1, 2, 9000), yaw: 0, placed: false, turn: 0, tilt: 0, holding: false, sinceHeld: 9, shake: 0, last: { x: 0, y: 0, heading: 0 }, matrix: new THREE.Matrix4() }
-      cameras.set(seat, found)
     }
     return found
   }
@@ -1189,109 +808,57 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
     billboards.end()
   }
 
-  function place(frame: Frame3d, view: View): CameraState {
+  /** Point a view's camera: behind its car, or in its driver's seat. */
+  function aim(frame: Frame3d, view: View, camera: THREE.PerspectiveCamera): void {
     const { state, dt } = frame
-    const cam = cameraFor(view.seat)
+    const follow = followOf(view.seat)
     const car = state.cars[view.seat]!
-    const entry = cars.get(view.seat)
-    let pose = frame.poseAt(view.seat)
+    let pose: Pose = frame.poseAt(view.seat)
     // A wrecked car's view stays on the wreck until it is back.
-    if (!car.alive) pose = { ...cam.last, x: pose.x, y: pose.y }
-    const jumped = Math.abs(pose.x - cam.last.x) > 200 || Math.abs(pose.y - cam.last.y) > 200
-    if (!cam.placed || jumped) {
-      cam.yaw = pose.heading
-      cam.placed = true
-    }
-    cam.last = pose
-    cam.yaw = turnToward(cam.yaw, pose.heading, 1 - Math.exp(-5.5 * dt))
-    // Let go of, a dragged view waits a moment and then swings back.
-    if (!cam.holding) {
-      cam.sinceHeld += dt
-      if (cam.sinceHeld > 1.2) {
-        const back = 1 - Math.exp(-4 * dt)
-        cam.turn -= cam.turn * back
-        cam.tilt -= cam.tilt * back
-      }
-    }
-    cam.shake = Math.max(0, cam.shake - 40 * dt)
-
+    if (!car.alive) pose = { ...follow.last, x: pose.x, y: pose.y }
+    follow.follow(pose, dt)
     const look = frame.lookOf(view.seat)
-    const camera = cam.camera
-    camera.aspect = view.w / Math.max(1, view.h)
     // A tall, narrow view (half a split screen) needs a wider lens to see as much to each side.
-    const widen = camera.aspect < 1.1 ? 10 : 0
+    const widen = view.w / Math.max(1, view.h) < 1.1 ? 10 : 0
     if (frame.view === 'cockpit') {
-      const eye = entry?.rig.eye ?? { x: 0, h: 22 }
-      const shot = cockpitShot(pose, eye.x, eye.h, cam.turn, -cam.tilt * 0.6)
-      camera.fov = Math.max(48, Math.min(96, (76 + widen) / Math.sqrt(look)))
-      camera.position.set(shot.x, shot.h, shot.y)
-      camera.up.set(0, 1, 0)
-      camera.lookAt(shot.tx, shot.th, shot.ty)
+      const eye = cars.get(view.seat)?.rig.eye ?? { x: 0, h: 22 }
+      stage.aimAt(camera, follow.shot('cockpit', { eye }), Math.max(48, Math.min(96, (76 + widen) / Math.sqrt(look))))
     } else {
       const distance = CHASE_DISTANCE / Math.max(0.3, frame.zoom * look)
-      const shot = chaseShot(state.world, heights, pose, cam.yaw + cam.turn, distance, cam.tilt)
-      camera.fov = 60 + widen + (car.alive && car.nitroTicks > 0 ? 6 : 0)
-      camera.position.set(shot.x, shot.h, shot.y)
-      camera.up.set(0, 1, 0)
-      camera.lookAt(shot.tx, shot.th, shot.ty)
+      const heightAt = terrainOf(state.world).heightAt
+      stage.aimAt(camera, follow.shot('chase', { distance, heightAt }), 60 + widen + (car.alive && car.nitroTicks > 0 ? 6 : 0))
     }
-    if (cam.shake > 0) {
-      const amount = cam.shake * (frame.view === 'cockpit' ? 0.12 : 0.3)
-      camera.position.x += (Math.random() - 0.5) * amount
-      camera.position.y += (Math.random() - 0.5) * amount
-      camera.position.z += (Math.random() - 0.5) * amount
-    }
-    camera.updateProjectionMatrix()
-    camera.updateMatrixWorld()
-    cam.matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
-    return cam
   }
-
-  const point = new THREE.Vector4()
-  const facing = new THREE.Vector3()
 
   return {
     resize(width, height, dpr) {
-      renderer.setPixelRatio(dpr)
-      renderer.setSize(Math.max(1, width), Math.max(1, height), false)
+      stage.resize(width, height, dpr)
     },
 
     reset() {
       // The arena itself is built by the first frame that draws it: most matches (the ones behind the menu) never are.
-      cameras.clear()
-      for (const flash of flashes) flash.power = 0
+      follows.clear()
+      stage.darken()
     },
 
     kick(seat, amount) {
-      const cam = cameraFor(seat)
-      cam.shake = Math.max(cam.shake, amount)
+      followOf(seat).kick(amount)
     },
 
     flash(x, y, power) {
-      // The dimmest lamp is the one to reuse.
-      let pick = flashes[0]!
-      for (const flash of flashes) if (flash.power < pick.power) pick = flash
-      pick.power = power
-      pick.light.position.set(x, 60, y)
+      stage.flash(x, y, power)
     },
 
     panView(seat, dx, dy) {
-      const cam = cameraFor(seat)
-      cam.turn = Math.max(-Math.PI, Math.min(Math.PI, cam.turn - dx * 0.006))
-      cam.tilt = Math.max(-0.25, Math.min(0.6, cam.tilt + dy * 0.003))
+      followOf(seat).pan(dx, dy)
     },
 
     holdView(seat, holding) {
-      const cam = cameraFor(seat)
-      cam.holding = holding
-      if (!holding) cam.sinceHeld = 0
+      followOf(seat).hold(holding)
     },
 
     resetView(seat) {
-      const cam = cameraFor(seat)
-      cam.turn = 0
-      cam.tilt = 0
-      cam.placed = false
+      followOf(seat).reset()
     },
 
     refreshArt() {
@@ -1309,60 +876,37 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
       syncCars(frame)
       syncThings(frame)
       syncEffects(frame)
-      for (const flash of flashes) {
-        flash.power = Math.max(0, flash.power - dt * 9)
-        flash.light.intensity = flash.power
-      }
-      sun.castShadow = frame.shadows
-      renderer.shadowMap.needsUpdate = frame.shadows
-
-      const size = renderer.getSize(new THREE.Vector2())
-      renderer.setScissorTest(false)
-      renderer.setClearColor(0x000000, 1)
-      renderer.clear()
-      renderer.setScissorTest(true)
-      const projectors: Projector[] = []
-      for (const view of views) {
-        const cam = place(frame, view)
-        const own = frame.view === 'cockpit' ? cars.get(view.seat) : undefined
-        if (own) {
+      const rects = views.map((view) => ({ x: view.x, y: view.y, w: view.w, h: view.h, key: view.seat }))
+      const projectors = stage.render(rects, (rect, camera) => aim(frame, views[rects.indexOf(rect)]!, camera), {
+        dt,
+        shadows: frame.shadows,
+        before(rect) {
+          if (frame.view !== 'cockpit') return
           // From the driver's seat, the glass and the cage round it are not in the way.
+          const own = cars.get(views[rects.indexOf(rect)]!.seat)
+          if (!own) return
           for (const part of own.rig.cabin) part.visible = false
           own.rig.shield.visible = false
           own.rig.ring.visible = false
-        }
-        sky.position.copy(cam.camera.position)
-        const bottom = size.y - view.y - view.h
-        renderer.setViewport(view.x, bottom, view.w, view.h)
-        renderer.setScissor(view.x, bottom, view.w, view.h)
-        renderer.render(scene, cam.camera)
-        if (own) {
+        },
+        after(rect) {
+          if (frame.view !== 'cockpit') return
+          const seat = views[rects.indexOf(rect)]!.seat
+          const own = cars.get(seat)
+          if (!own) return
           for (const part of own.rig.cabin) part.visible = true
-          own.rig.shield.visible = (state.cars[view.seat]?.shield ?? 0) > 0
-          own.rig.ring.visible = Boolean(state.cars[view.seat]?.paint && PAINTS[state.cars[view.seat]!.paint]?.colours)
-        }
-        cam.camera.getWorldDirection(facing)
-        const matrix = cam.matrix
-        projectors.push({
-          view,
-          x: cam.camera.position.x,
-          y: cam.camera.position.z,
-          yaw: Math.atan2(facing.z, facing.x),
-          toScreen(x, y, h) {
-            point.set(x, h, y, 1).applyMatrix4(matrix)
-            const w = Math.abs(point.w) < 1e-6 ? 1e-6 : point.w
-            return { x: view.x + (point.x / w * 0.5 + 0.5) * view.w, y: view.y + (0.5 - point.y / w * 0.5) * view.h, ahead: point.w > 0 }
-          },
-        })
-      }
-      return projectors
+          own.rig.shield.visible = (state.cars[seat]?.shield ?? 0) > 0
+          own.rig.ring.visible = Boolean(state.cars[seat]?.paint && PAINTS[state.cars[seat]!.paint]?.colours)
+        },
+      })
+      return projectors.map((projector, index) => ({ ...projector, view: views[index]! }))
     },
 
     dispose() {
       for (const thing of arenaOwned.splice(0)) thing.dispose()
       for (const entry of cars.values()) entry.rig.dispose()
       for (const picture of pictures) picture.dispose()
-      renderer.dispose()
+      stage.dispose()
     },
   }
 }
