@@ -296,7 +296,18 @@ export function createTerrain(world: ArenaWorld): Terrain {
       if (Math.hypot(t.a, t.b) < farScale * 1.25) {
         const picture = farPicture()
         paintFar(budget)
-        ctx.drawImage(picture, 0, 0, world.cols * TILE, world.rows * TILE)
+        const width = world.cols * TILE
+        const height = world.rows * TILE
+        if (t.b === 0 && t.c === 0 && t.a > 0 && t.d > 0) {
+          // Its edges on whole device pixels, as the chunked layer's are. A wraparound arena is drawn again beside
+          // itself, and an edge that fell part-way across a pixel would let what is behind show through as a line.
+          const left = Math.round(t.e)
+          const top = Math.round(t.f)
+          ctx.save()
+          ctx.setTransform(1, 0, 0, 1, 0, 0)
+          ctx.drawImage(picture, left, top, Math.round(t.e + width * t.a) - left, Math.round(t.f + height * t.d) - top)
+          ctx.restore()
+        } else ctx.drawImage(picture, 0, 0, width, height)
         return
       }
       layer.draw(ctx, x0, y0, x1, y1, budget)
