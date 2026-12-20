@@ -13,7 +13,7 @@ import { defineFormat, defineLibrary, defineSettings, createIndexedDbStorage, re
 import type { SpriteAsset } from '@ccllc/arcade/sprite'
 import type { SfxDefinition } from '@ccllc/arcade/sfx'
 import type { BurstDefinition } from '@ccllc/arcade/burst'
-import { BUILTIN_ARENAS, TRIAL_COURSES, normalizeArena, normalizeRules, type ArenaDoc, type Rules } from './sim/index.js'
+import { BUILTIN_ARENAS, GENERATED_LAYOUTS, TRIAL_COURSES, generateArena, normalizeArena, normalizeRules, type ArenaDoc, type Mirror, type Rules } from './sim/index.js'
 
 // -- arenas --------------------------------------------------------------------
 
@@ -36,7 +36,7 @@ export const arenaLibrary = defineLibrary<ArenaFile>({
 })
 
 export interface ArenaChoice {
-  /** `builtin:<id>` or `saved:<id>`. */
+  /** `course:<id>`, `builtin:<id>`, `generated:<mirror>` or `saved:<id>`. */
   key: string
   name: string
   summary: string
@@ -44,9 +44,22 @@ export interface ArenaChoice {
 }
 
 /**
- * Every arena a match can be played on: the built-in ones, then the shelf.
- * A time trial has its own courses, which come first for it; it can be run
- * on any arena all the same.
+ * The arenas made by the dice (sim/generate.ts): one turned half round the
+ * middle, so both cars have exactly the same arena, and one free-form. Which
+ * of the layouts it is comes from the `layout` preference, so the menu's
+ * preview, the match and a rematch are all the same arena.
+ */
+export const GENERATED_ARENAS: ReadonlyArray<{ key: string; mirror: Mirror; name: string; summary: string }> = [
+  { key: 'generated:point', mirror: 'point', name: 'Generated, mirrored', summary: 'An arena from the dice, exactly the same from both starts' },
+  { key: 'generated:none', mirror: 'none', name: 'Generated, free-form', summary: 'An arena from the dice, with no promise of a fair side' },
+]
+export const isGenerated = (key: string): boolean => key.startsWith('generated:')
+export const chosenLayout = (): number => Math.min(GENERATED_LAYOUTS, Math.max(1, Math.round(preferences.get('layout')) || 1))
+
+/**
+ * Every arena a match can be played on: the built-in ones, the generated
+ * ones, then the shelf. A time trial has its own courses, which come first
+ * for it; it can be run on any arena all the same.
  */
 export function arenaChoices(mode?: string): ArenaChoice[] {
   const courses: ArenaChoice[] =
@@ -59,6 +72,9 @@ export function arenaChoices(mode?: string): ArenaChoice[] {
       load: arena.make,
     })),
   )
+  for (const made of GENERATED_ARENAS) {
+    out.push({ key: made.key, name: made.name, summary: made.summary, load: () => generateArena({ seed: chosenLayout(), mirror: made.mirror }) })
+  }
   for (const entry of arenaLibrary.list()) {
     out.push({
       key: `saved:${entry.id}`,
@@ -129,6 +145,8 @@ export interface Preferences extends Record<string, unknown> {
   arena: string
   /** The course a time trial was last run on: its own choice, apart from the arena. */
   course: string
+  /** Which generated arena: the seed, 1 to GENERATED_LAYOUTS. */
+  layout: number
   mode: string
   /** How many cars a match on this machine has: the players, and computer cars for the rest. */
   cars: number
@@ -162,6 +180,7 @@ export const preferences = defineSettings<Preferences>({
     name: { type: 'string', default: 'Driver', maxLength: 24 },
     arena: { type: 'string', default: 'builtin:quarry', maxLength: 80 },
     course: { type: 'string', default: 'course:slalom', maxLength: 80 },
+    layout: { type: 'number', default: 1, min: 1, max: GENERATED_LAYOUTS, step: 1 },
     mode: { type: 'string', default: 'deathmatch', maxLength: 20 },
     cars: { type: 'number', default: 2, min: 1, max: 6, step: 1 },
     model: { type: 'number', default: 0, min: 0, max: 6, step: 1 },

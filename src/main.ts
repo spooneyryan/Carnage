@@ -28,6 +28,8 @@ import {
   MIN_CARS,
   PICKUP_KINDS,
   TPS,
+  GENERATED_LAYOUTS,
+  generatedName,
   modeInfo,
   normalizeMode,
   scoreOf,
@@ -47,7 +49,7 @@ import {
   type MatchSetup,
   type State,
 } from './sim/index.js'
-import { ACTIONS, ACTION_LABELS, arenaChoices, loadBindings, loadRules, loadWorkshop, preferences, readTestArena, saveTrialBest, trialBest, trialKey, type KeySet, type Workshop } from './store.js'
+import { ACTIONS, ACTION_LABELS, GENERATED_ARENAS, arenaChoices, chosenLayout, isGenerated, loadBindings, loadRules, loadWorkshop, preferences, readTestArena, saveTrialBest, trialBest, trialKey, type KeySet, type Workshop } from './store.js'
 import { buildControlsTab, buildDisplayTab, buildRulesTab } from './ui/settings.js'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => {
@@ -187,10 +189,39 @@ function fillArenas(): void {
   const wanted = preferences.get(arenaPreference())
   arenaSelect.value = choices.some((c) => c.key === wanted) ? wanted : choices[0]!.key
   relabel(arenaSelect, false)
+  showLayoutPicker()
 }
 arenaSelect.addEventListener('change', () => {
   preferences.set(arenaPreference(), arenaSelect.value)
   relabel(arenaSelect, true)
+  showLayoutPicker()
+  wipeArena()
+  showModeSummary()
+  startAttract()
+})
+
+// -- which generated arena ----------------------------------------------------------
+//
+// A generated arena is one of a thousand layouts, by number: the picker
+// under the arena's steps through them, and is there only while a generated
+// arena is the one chosen. The number is kept, so a layout worth playing
+// again is still there next time, and can be read out to somebody else.
+
+const layoutSelect = $<HTMLSelectElement>('layout-select')
+for (let n = 1; n <= GENERATED_LAYOUTS; n += 1) {
+  const option = document.createElement('option')
+  option.value = String(n)
+  option.textContent = `${n} · ${generatedName(n)}`
+  layoutSelect.append(option)
+}
+layoutSelect.value = String(chosenLayout())
+function showLayoutPicker(): void {
+  $('layout-picker').hidden = !isGenerated(arenaSelect.value)
+  relabel(layoutSelect, false)
+}
+layoutSelect.addEventListener('change', () => {
+  preferences.set('layout', Number(layoutSelect.value) || 1)
+  relabel(layoutSelect, true)
   wipeArena()
   showModeSummary()
   startAttract()
@@ -222,9 +253,11 @@ const showModeSummary = () => {
     $('mode-summary').textContent = `${modeInfo(chosen).summary}${who}${best >= 0 ? ` Your best here: ${trialClock(best)}.` : ''}`
     return
   }
+  // A generated arena says which kind it is: the mirrored one is the point of it.
+  const made = GENERATED_ARENAS.find((entry) => entry.key === arenaSelect.value)
   // With more than two cars, say who is with whom.
   const sides = n <= 2 ? '' : teamPlay(chosen) ? ` ${n} cars in two teams: ${Math.ceil(n / 2)} red, ${Math.floor(n / 2)} blue.` : ` ${n} cars, every one for itself.`
-  $('mode-summary').textContent = modeInfo(chosen).summary + sides
+  $('mode-summary').textContent = modeInfo(chosen).summary + sides + (made ? ` ${made.summary}.` : '')
 }
 showModeSummary()
 modeSelect.addEventListener('change', () => {

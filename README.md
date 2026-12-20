@@ -98,6 +98,24 @@ Five arenas come with the game:
 The last three are twins of themselves turned half round, so neither car's
 side is the better one.
 
+After them in the arena picker are two **generated** arenas, made by the
+dice:
+
+- **Generated, mirrored.** The whole arena is its own twin turned half round
+  the middle, so both cars have exactly the same layout: the same turns to
+  the same things at the same distances, from either start.
+- **Generated, free-form.** No mirror, and no promise of a fair side.
+
+While one of them is chosen, a second picker under the arena's steps through
+a thousand layouts, each with a number and a name ("417 · Rusty Flats"). The
+number is the arena: it brings the same one back next time, and on anybody
+else's machine. A generated arena has fields of other ground, mud, oil, pits,
+boulders and walls, a road from each start to the middle, a hill, a plaza or
+a frozen pond in the middle with the shrine in it, and a jump or two (a
+zipper, a ramp, and a pit or a wall to clear). Every part of it can be driven
+to: what a car could not reach is filled with rock. It plays every mode,
+online too, where the host's arena is sent like any other.
+
 ### Ways to win
 
 Pick a mode beside the arena. Wrecking the other car matters in all of them:
@@ -323,8 +341,11 @@ trial, alone. An arena without them still plays every mode, with
 stand-ins (tokens on the weapon and gas spots, bases at the starts, pads at
 the shrines and the middle).
 A mirror (left to right, top to bottom, four ways or turned half round) gives
-everything a twin, for a fair arena. Undo and redo; resize up to 300 by 300
-tiles. **The game's look** (or V) shows the ground as the game paints it,
+everything a twin, for a fair arena. **Generate an arena** fills the board
+with a whole new one from the dice, the size it is now and twinned by
+whichever mirror is on (none, and it is free-form): a start to repaint, one
+undo step, and another press is another arena. Undo and redo; resize up to
+300 by 300 tiles. **The game's look** (or V) shows the ground as the game paints it,
 shadows, bevels and texture, instead of a flat colour a tile.
 
 The checks down the right say what would go wrong before you drive it: a car
@@ -444,6 +465,7 @@ Players on an older tab must reload after a deploy that moves
 | `src/sim/rules.ts` | every setting, with its range and default; the Rules page is built from it |
 | `src/sim/arena.ts`, `src/sim/arenas.ts` | the arena format and the five built-in arenas |
 | `src/sim/trials.ts` | the time-trial courses, painted from code like the arenas |
+| `src/sim/generate.ts`, `src/sim/mirror.ts` | the arena generator (an arena from a seed, twinned by a mirror) and the mirrors it and the editor share |
 | `src/bot.ts` | the computer driver |
 | `src/render/` | everything you see and hear. Reads the simulation, never changes it |
 | `src/render/three/` | the 3D views, in [three.js](https://threejs.org), on GameBase's `@ccllc/arcade/view3d`: the arena stood up into a mesh, the seven cars as models, and the two cameras. Loaded only when a 3D view is first asked for |

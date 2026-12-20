@@ -12,6 +12,7 @@
 import { createDocumentSession, createHistory, type DocumentSession } from '@ccllc/arcade/core'
 import {
   BUILTIN_ARENAS,
+  generateArena,
   BASE_RADIUS,
   GROUND,
   PAD_RADIUS,
@@ -843,6 +844,26 @@ $('resize').addEventListener('click', () => {
   adopt(doc, false)
   fit()
   commit()
+})
+
+// A whole arena from the dice, the size of this one and twinned by the
+// mirror that is on. One undo step, like a stroke, so the arena it replaced
+// is a Ctrl+Z away; press again for another.
+$('generate').addEventListener('click', () => {
+  const made = generateArena({
+    seed: 1 + Math.floor(Math.random() * 0x7fffffff),
+    mirror,
+    cols,
+    rows,
+    base: $<HTMLSelectElement>('base').value,
+    name: session.state.doc.name,
+  })
+  const file = fileOf(made)
+  history.commit(file)
+  session.update(file)
+  adopt(file, false)
+  const how = mirror === 'none' ? 'not mirrored (the Mirror above is off)' : `mirrored ${MIRRORS.find((m) => m.id === mirror)!.label.toLowerCase()}`
+  toast(`A new arena, ${how}. Generate again for another; Undo brings back what was here.`, 5000)
 })
 
 $('undo').addEventListener('click', undo)

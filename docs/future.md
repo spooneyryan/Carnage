@@ -32,6 +32,17 @@ Items 9 to 13 are built: see "Built".
 
 Moved out of the list above when they were done.
 
+- **Generated arenas, mirrored** (2026-12-19; not from the list). An arena
+  from a seed (`src/sim/generate.ts`), painted through a mirror: turned half
+  round the middle both cars have exactly the same layout. Two entries in
+  the arena picker (mirrored, free-form) with a second picker for which of
+  999 layouts; a Generate button in the editor that uses whichever mirror is
+  on and the board's size. Every part is checked reachable by a car two
+  tiles wide. Not done: a choice of size or of theme on the menu (the editor
+  has the size), more than the three things in the middle, generated
+  time-trial courses with gates, and a preview of the layout before it is
+  chosen other than the menu's own arena window.
+
 - **Time trials, zippers and ramps** (2026-12-19; not from the list). A
   sixth mode: a short course against the clock, alone or with every car on
   the same course to itself (its own crates and tokens, the others as
