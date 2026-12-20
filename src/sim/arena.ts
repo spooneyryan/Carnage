@@ -291,6 +291,12 @@ export interface ArenaWorld {
   rows: number
   width: number
   height: number
+  /**
+   * A wraparound arena: its left edge is its right edge and its top its
+   * bottom. `cells` is then the document's ground with the wall round the
+   * edge taken down, so it is what to draw and to drive on, not `doc.ground`.
+   */
+  wrap: boolean
   /** Index into GROUND, one per tile. */
   cells: Uint8Array
   /** 1 where a tile is solid. */
@@ -352,12 +358,38 @@ export function groundPatches(cells: Uint8Array, cols: number, rows: number, bas
   return out
 }
 
-export function buildArena(input: unknown): ArenaWorld {
+/**
+ * Take down the wall round the edge of an arena: every ring of tiles, from
+ * the outside in, that is solid all the way round becomes the base ground.
+ * Rock that only touches the edge stays, and meets whatever is opposite it.
+ */
+export function openEdge(cells: Uint8Array, cols: number, rows: number, base: number): number {
+  const solidRing = (k: number): boolean => {
+    for (let col = k; col < cols - k; col += 1) if (!GROUND[cells[k * cols + col]!]!.solid || !GROUND[cells[(rows - 1 - k) * cols + col]!]!.solid) return false
+    for (let row = k; row < rows - k; row += 1) if (!GROUND[cells[row * cols + k]!]!.solid || !GROUND[cells[row * cols + cols - 1 - k]!]!.solid) return false
+    return true
+  }
+  let rings = 0
+  const most = Math.floor(Math.min(cols, rows) / 2) - 1
+  while (rings < most && solidRing(rings)) rings += 1
+  for (let k = 0; k < rings; k += 1) {
+    for (let col = k; col < cols - k; col += 1) cells[k * cols + col] = cells[(rows - 1 - k) * cols + col] = base
+    for (let row = k; row < rows - k; row += 1) cells[row * cols + k] = cells[row * cols + cols - 1 - k] = base
+  }
+  return rings
+}
+
+/** How far past the edge a wraparound arena's track runs: a car is back on the far side long before it. */
+const WRAP_MARGIN = 400
+
+export function buildArena(input: unknown, options: { wrap?: boolean } = {}): ArenaWorld {
   const doc = normalizeArena(input)
   const { cols, rows } = doc
   const width = cols * TILE
   const height = rows * TILE
+  const wrap = options.wrap === true
   const cells = decodeGround(doc)
+  if (wrap) openEdge(cells, cols, rows, groundIndex(doc.base))
   const solid = new Uint8Array(cells.length)
   for (let i = 0; i < cells.length; i += 1) solid[i] = GROUND[cells[i]!]!.solid ? 1 : 0
   const base = groundIndex(doc.base)
@@ -389,7 +421,8 @@ export function buildArena(input: unknown): ArenaWorld {
     name: doc.name,
     flavour: 'circuit',
     offroad: baseSurface,
-    bounds: { x: 0, y: 0, w: width, h: height, beyond: 'wall' },
+    // The track's own wall is the arena's edge, but for a wraparound arena, where it stands clear of it.
+    bounds: wrap ? { x: -WRAP_MARGIN, y: -WRAP_MARGIN, w: width + WRAP_MARGIN * 2, h: height + WRAP_MARGIN * 2, beyond: 'wall' } : { x: 0, y: 0, w: width, h: height, beyond: 'wall' },
     route: {
       width: 8,
       verge: 0,
@@ -406,6 +439,7 @@ export function buildArena(input: unknown): ArenaWorld {
     rows,
     width,
     height,
+    wrap,
     cells,
     solid,
     track: buildRacingTrack(spec),
@@ -467,11 +501,58 @@ function standInPads(candidates: Spot[], cx: number, cy: number): Spot[] {
   return candidates.slice(0, candidates.length >= 3 ? 3 : 1)
 }
 
-/** The tile index under a point, or -1 off the arena. */
+// -- wraparound -------------------------------------------------------------------
+//
+// In a wraparound arena everything keeps its place on the arena itself
+// (`wrapX`, `wrapY`), and the distance from one thing to another is the
+// short way, across an edge when that is nearer (`gapX`, `gapY`). In a
+// walled arena all four give back what they were handed.
+
+type Edges = Pick<ArenaWorld, 'wrap' | 'width' | 'height'>
+
+/** A place along x brought back onto the arena. */
+export function wrapX(world: Edges, x: number): number {
+  if (!world.wrap) return x
+  let out = x
+  while (out < 0) out += world.width
+  while (out >= world.width) out -= world.width
+  return out
+}
+export function wrapY(world: Edges, y: number): number {
+  if (!world.wrap) return y
+  let out = y
+  while (out < 0) out += world.height
+  while (out >= world.height) out -= world.height
+  return out
+}
+/** A difference along x made the short way round. */
+export function gapX(world: Edges, d: number): number {
+  if (!world.wrap) return d
+  const half = world.width / 2
+  return d > half ? d - world.width : d < -half ? d + world.width : d
+}
+export function gapY(world: Edges, d: number): number {
+  if (!world.wrap) return d
+  const half = world.height / 2
+  return d > half ? d - world.height : d < -half ? d + world.height : d
+}
+/** Bring a thing back onto the arena, in place. */
+export function onArena<T extends { x: number; y: number }>(world: Edges, thing: T): T {
+  if (world.wrap) {
+    thing.x = wrapX(world, thing.x)
+    thing.y = wrapY(world, thing.y)
+  }
+  return thing
+}
+
+/** The tile index under a point, or -1 off the arena. A wraparound arena has no "off". */
 export function tileAt(world: ArenaWorld, x: number, y: number): number {
-  const col = Math.floor(x / TILE)
-  const row = Math.floor(y / TILE)
-  if (col < 0 || row < 0 || col >= world.cols || row >= world.rows) return -1
+  let col = Math.floor(x / TILE)
+  let row = Math.floor(y / TILE)
+  if (world.wrap) {
+    col = ((col % world.cols) + world.cols) % world.cols
+    row = ((row % world.rows) + world.rows) % world.rows
+  } else if (col < 0 || row < 0 || col >= world.cols || row >= world.rows) return -1
   return row * world.cols + col
 }
 
@@ -488,9 +569,8 @@ export function discClear(world: ArenaWorld, x: number, y: number, radius: numbe
   const r1 = Math.floor((y + radius) / TILE)
   for (let row = r0; row <= r1; row += 1) {
     for (let col = c0; col <= c1; col += 1) {
-      if (col < 0 || row < 0 || col >= world.cols || row >= world.rows) return false
-      const at = row * world.cols + col
-      if (world.solid[at] || world.cells[at] === PIT) return false
+      const at = tileAt(world, (col + 0.5) * TILE, (row + 0.5) * TILE)
+      if (at < 0 || world.solid[at] || world.cells[at] === PIT) return false
     }
   }
   return true

@@ -49,7 +49,7 @@ import {
   type MatchSetup,
   type State,
 } from './sim/index.js'
-import { ACTIONS, ACTION_LABELS, GENERATED_ARENAS, arenaChoices, chosenLayout, isGenerated, loadBindings, loadRules, loadWorkshop, preferences, readTestArena, saveTrialBest, trialBest, trialKey, type KeySet, type Workshop } from './store.js'
+import { ACTIONS, ACTION_LABELS, GENERATED_ARENAS, arenaChoices, chosenLayout, isGenerated, loadBindings, loadRules, loadWorkshop, preferences, readTestArena, saveRules, saveTrialBest, trialBest, trialKey, type KeySet, type Workshop } from './store.js'
 import { buildControlsTab, buildDisplayTab, buildRulesTab } from './ui/settings.js'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => {
@@ -257,8 +257,29 @@ const showModeSummary = () => {
   const made = GENERATED_ARENAS.find((entry) => entry.key === arenaSelect.value)
   // With more than two cars, say who is with whom.
   const sides = n <= 2 ? '' : teamPlay(chosen) ? ` ${n} cars in two teams: ${Math.ceil(n / 2)} red, ${Math.floor(n / 2)} blue.` : ` ${n} cars, every one for itself.`
-  $('mode-summary').textContent = modeInfo(chosen).summary + sides + (made ? ` ${made.summary}.` : '')
+  $('mode-summary').textContent = modeInfo(chosen).summary + sides + (made ? ` ${made.summary}.` : '') + (loadRules().wrap ? ' Wraparound: off one edge is on at the opposite one.' : '')
 }
+
+// -- wraparound -----------------------------------------------------------------------
+//
+// One of the rules (Settings, Rules), with a switch of its own in the corner
+// of the arena's picture, since it changes the arena more than any number.
+
+const wrapToggle = $<HTMLButtonElement>('wrap-toggle')
+function showWrap(): void {
+  const on = loadRules().wrap > 0
+  wrapToggle.textContent = on ? 'Wraparound: on' : 'Wraparound: off'
+  wrapToggle.setAttribute('aria-pressed', String(on))
+}
+showWrap()
+wrapToggle.addEventListener('click', () => {
+  const rules = loadRules()
+  saveRules({ ...rules, wrap: rules.wrap > 0 ? 0 : 1 })
+  showWrap()
+  wipeArena()
+  showModeSummary()
+  startAttract()
+})
 showModeSummary()
 modeSelect.addEventListener('change', () => {
   preferences.set('mode', modeSelect.value)
@@ -764,7 +785,11 @@ document.addEventListener('click', (event) => {
     $('garage-seats').querySelector<HTMLButtonElement>('.picker-arrow.next')?.focus({ preventScroll: true })
   }
   else if (go === 'settings') {
-    buildRulesTab($('tab-rules'), () => undefined)
+    buildRulesTab($('tab-rules'), () => {
+      // Wraparound is a rule with a switch on the menu too.
+      showWrap()
+      showModeSummary()
+    })
     buildControlsTab($('tab-controls'))
     buildDisplayTab($('tab-display'))
     show('settings')

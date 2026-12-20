@@ -18,7 +18,12 @@ export interface RouteMap {
   rows: number
   /** Per tile: 0 where no car can go, else what crossing it costs. */
   cost: Uint8Array
+  /** A wraparound arena: the tile past an edge is the one at the opposite edge. */
+  wrap: boolean
 }
+
+/** A column or row of a wraparound map, brought back onto it. */
+const onto = (n: number, size: number): number => ((n % size) + size) % size
 
 const OPEN = 10
 const NEAR_WALL = 30
@@ -32,6 +37,10 @@ export function routeMap(world: ArenaWorld): RouteMap {
   if (cached) return cached
   const { cols, rows, cells } = world
   const closed = (col: number, row: number) => {
+    if (world.wrap) {
+      col = onto(col, cols)
+      row = onto(row, rows)
+    }
     if (col < 0 || row < 0 || col >= cols || row >= rows) return true
     const code = cells[row * cols + col]!
     return GROUND[code]!.solid || code === PIT
@@ -45,7 +54,7 @@ export function routeMap(world: ArenaWorld): RouteMap {
       cost[row * cols + col] = nearWall ? NEAR_WALL : OPEN
     }
   }
-  const map = { cols, rows, cost }
+  const map = { cols, rows, cost, wrap: world.wrap }
   maps.set(world, map)
   return map
 }
@@ -96,7 +105,7 @@ const NEIGHBOURS: ReadonlyArray<[number, number]> = [[1, 0], [-1, 0], [0, 1], [0
 
 /** How far every tile is from a goal tile, by the cheapest route; Infinity where none reaches. */
 export function distanceField(map: RouteMap, goalCol: number, goalRow: number): Float64Array {
-  const { cols, rows, cost } = map
+  const { cols, rows, cost, wrap } = map
   const field = new Float64Array(cols * rows).fill(Infinity)
   if (goalCol < 0 || goalRow < 0 || goalCol >= cols || goalRow >= rows) return field
   const start = goalRow * cols + goalCol
@@ -109,8 +118,8 @@ export function distanceField(map: RouteMap, goalCol: number, goalRow: number): 
     const row = (at - col) / cols
     const here = field[at]!
     for (const [dx, dy] of NEIGHBOURS) {
-      const c = col + dx
-      const r = row + dy
+      const c = wrap ? onto(col + dx, cols) : col + dx
+      const r = wrap ? onto(row + dy, rows) : row + dy
       if (c < 0 || r < 0 || c >= cols || r >= rows) continue
       const next = r * cols + c
       const step = cost[next]!
@@ -129,9 +138,12 @@ export function distanceField(map: RouteMap, goalCol: number, goalRow: number): 
 
 /**
  * The point to steer at: `look` tiles downhill from where the car is, or
- * null when no route reaches it (it is off the map, or walled off).
+ * null when no route reaches it (it is off the map, or walled off). On a
+ * wraparound map the route may go over an edge, and the point is then past
+ * it: where to steer, not a place on the map.
  */
 export function waypoint(map: RouteMap, field: Float64Array, x: number, y: number, look = 4): { x: number; y: number } | null {
+  if (map.wrap) return waypointRound(map, field, x, y, look)
   const { cols, rows } = map
   let col = Math.floor(x / TILE)
   let row = Math.floor(y / TILE)
@@ -169,5 +181,32 @@ export function waypoint(map: RouteMap, field: Float64Array, x: number, y: numbe
     col = nextCol
     row = nextRow
   }
+  return { x: (col + 0.5) * TILE, y: (row + 0.5) * TILE }
+}
+
+/** The same on a wraparound map: columns and rows run on past the edges, and are looked up where they wrap to. */
+function waypointRound(map: RouteMap, field: Float64Array, x: number, y: number, look: number): { x: number; y: number } | null {
+  const { cols, rows } = map
+  const at = (col: number, row: number): number => field[onto(row, rows) * cols + onto(col, cols)]!
+  let col = Math.floor(x / TILE)
+  let row = Math.floor(y / TILE)
+  const steps = Number.isFinite(at(col, row)) ? look : look + 1
+  for (let k = 0; k < steps; k += 1) {
+    let best = at(col, row)
+    let nextCol = col
+    let nextRow = row
+    for (const [dx, dy] of NEIGHBOURS) {
+      const d = at(col + dx, row + dy)
+      if (d < best) {
+        best = d
+        nextCol = col + dx
+        nextRow = row + dy
+      }
+    }
+    if (nextCol === col && nextRow === row) break
+    col = nextCol
+    row = nextRow
+  }
+  if (!Number.isFinite(at(col, row))) return null
   return { x: (col + 0.5) * TILE, y: (row + 0.5) * TILE }
 }

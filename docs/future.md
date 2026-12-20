@@ -32,6 +32,21 @@ Items 9 to 13 are built: see "Built".
 
 Moved out of the list above when they were done.
 
+- **Wraparound** (2026-12-19; not from the list). A rule, with a switch of
+  its own in the menu's arena window: the wall round the arena comes down
+  and the arena is a torus, so a car, a bullet, a missile, a blast or a tow
+  line that goes off one edge comes on at the opposite one. On every arena
+  and in every mode; the top-down view, both 3D views, the minimap, the
+  arrows and the computer cars all take the short way. Not done: tried
+  online in a browser (the rule travels in the host's setup like the others,
+  and the tests run it through the same simulation); a wheel that is past
+  the edge reads the arena's base ground until the car's middle is across,
+  whatever is painted on the far side; in 3D, shadows stop 1400 px past an
+  edge and the picture ends one arena further out, in the haze; an arena
+  whose wall has gaps in it already keeps the rock between them, since only
+  rings that are solid all the way round are taken down; and there is no
+  wrapping one way only (left and right but not top and bottom).
+
 - **Generated arenas, mirrored** (2026-12-19; not from the list). An arena
   from a seed (`src/sim/generate.ts`), painted through a mirror: turned half
   round the middle both cars have exactly the same layout. Two entries in

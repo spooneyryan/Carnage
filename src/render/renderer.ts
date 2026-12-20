@@ -17,7 +17,7 @@
 
 import { createViewCamera, type ViewCamera } from '@ccllc/arcade/render'
 import type { SpriteAsset } from '@ccllc/arcade/sprite'
-import { BASE_RADIUS, GATE_RADIUS, PAD_RADIUS, RAMP_LENGTH, RAMP_WIDTH, TILE, TPS, maxHp, objectiveFor, sameSide, teamOf, trialClock, type Car, type GameEvent, type Objective, type PickupKind, type State } from '../sim/index.js'
+import { BASE_RADIUS, GATE_RADIUS, PAD_RADIUS, RAMP_LENGTH, RAMP_WIDTH, TILE, TPS, gapX, gapY, maxHp, objectiveFor, sameSide, teamOf, trialClock, type Car, type GameEvent, type Objective, type PickupKind, type State } from '../sim/index.js'
 import type { Workshop } from '../store.js'
 import { LIVERIES, PICKUP_LABELS, drawBarrel, drawBase, drawCar, drawCrate, drawFlag, drawGate, drawMine, drawPad, drawPickup, drawRamp, drawZipper } from './art.js'
 
@@ -160,9 +160,12 @@ export function createRenderer(): Renderer {
     const b = cur[seat]
     const car = state.cars[seat]!
     if (!a || !b) return pose(car)
-    // A respawn or a long jump is not motion: no smearing across the arena.
-    if (Math.abs(a.x - b.x) > 200 || Math.abs(a.y - b.y) > 200) return b
-    return { x: lerp(a.x, b.x, alpha), y: lerp(a.y, b.y, alpha), heading: lerpAngle(a.heading, b.heading, alpha) }
+    // Off one edge of a wraparound arena and on at the other is motion: the short way, from just past the edge.
+    const dx = gapX(state.world, b.x - a.x)
+    const dy = gapY(state.world, b.y - a.y)
+    // A respawn or a long jump is not: no smearing across the arena.
+    if (Math.abs(dx) > 200 || Math.abs(dy) > 200) return b
+    return { x: b.x - dx * (1 - alpha), y: b.y - dy * (1 - alpha), heading: lerpAngle(a.heading, b.heading, alpha) }
   }
 
   /** Volume for an event at (x, y): full for what happens near a camera, fading with distance. */
@@ -171,7 +174,7 @@ export function createRenderer(): Renderer {
     for (const view of views) {
       const car = state.cars[view.seat]
       if (!car) continue
-      const d = Math.hypot(car.rig.x - x, car.rig.y - y)
+      const d = Math.hypot(gapX(state.world, car.rig.x - x), gapY(state.world, car.rig.y - y))
       best = Math.max(best, Math.max(0, 1 - d / 1800))
     }
     return best
@@ -494,7 +497,10 @@ export function createRenderer(): Renderer {
         // The view is in CSS pixels on the canvas; the arena keeps it inside
         // its edges, or centred where the arena is the smaller.
         camera.setView(view.w, view.h)
-        camera.setWorld(state.world.width, state.world.height)
+        const world = state.world
+        // A wraparound arena has no edge to keep the view inside.
+        if (world.wrap) camera.setWorld()
+        else camera.setWorld(world.width, world.height)
         const near = viewZoom(view, options.zoom) * (look.get(view.seat) ?? 1)
         // The overview fits the whole arena in the view, and never zooms in to do it.
         const whole = Math.min(view.w / state.world.width, view.h / state.world.height) * 0.96
@@ -503,6 +509,11 @@ export function createRenderer(): Renderer {
         if (!placed.has(view.seat)) {
           camera.snapTo(tx, ty, wanted)
           placed.add(view.seat)
+        } else if (world.wrap) {
+          // The car has come on at the far edge: the view goes with it, a whole arena over, and nothing is seen to move.
+          const overX = tx - camera.centreX - gapX(world, tx - camera.centreX)
+          const overY = ty - camera.centreY - gapY(world, ty - camera.centreY)
+          if (overX !== 0 || overY !== 0) camera.snapTo(camera.centreX + overX, camera.centreY + overY)
         }
         camera.update(dt, { x: tx, y: ty, rate: 5 })
         const zoom = camera.zoom
@@ -523,10 +534,27 @@ export function createRenderer(): Renderer {
         const y0 = camera.top - TILE
         const x1 = camera.right + TILE
         const y1 = camera.bottom + TILE
-        terrain?.draw(ctx, x0, y0, x1, y1, budget)
-        effects.drawUnder(ctx)
-        drawWorld(ctx, state, alpha, time, x0, y0, x1, y1, view.seat)
-        effects.drawOver(ctx)
+        if (world.wrap) {
+          // The arena again past each edge, as many times as the view reaches: what is across the edge is in sight.
+          for (let j = Math.floor(y0 / world.height); j <= Math.floor(y1 / world.height); j += 1) {
+            for (let i = Math.floor(x0 / world.width); i <= Math.floor(x1 / world.width); i += 1) {
+              const ox = i * world.width
+              const oy = j * world.height
+              ctx.save()
+              ctx.translate(ox, oy)
+              terrain?.draw(ctx, x0 - ox, y0 - oy, x1 - ox, y1 - oy, budget)
+              effects.drawUnder(ctx)
+              drawWorld(ctx, state, alpha, time, x0 - ox, y0 - oy, x1 - ox, y1 - oy, view.seat)
+              effects.drawOver(ctx)
+              ctx.restore()
+            }
+          }
+        } else {
+          terrain?.draw(ctx, x0, y0, x1, y1, budget)
+          effects.drawUnder(ctx)
+          drawWorld(ctx, state, alpha, time, x0, y0, x1, y1, view.seat)
+          effects.drawOver(ctx)
+        }
         ctx.restore()
 
         // The arrows go over the minimap: what they point at is often off in its corner.
@@ -534,7 +562,7 @@ export function createRenderer(): Renderer {
         drawNames(ctx, state, view, (seat) => poseAt(state, seat, alpha), cx, cy, zoom)
         // In a trial the other cars are not after you: nothing to point at.
         if (state.mode !== 'trial') drawPointer(ctx, state, view, cx, cy, zoom)
-        drawGoal(ctx, objectiveFor(state, view.seat), view, cx, cy, zoom, time)
+        drawGoal(ctx, state, objectiveFor(state, view.seat), view, cx, cy, zoom, time)
         if (zoom < MARKER_ZOOM) drawMarkers(ctx, state, view, (seat) => poseAt(state, seat, alpha), cx, cy, zoom)
       }
 
@@ -672,6 +700,9 @@ export function createRenderer(): Renderer {
             ax = ahead.x
             ay = ahead.y
           }
+          // The line is the short one: across an edge of a wraparound arena, from where the crate is.
+          ax = crate.x + gapX(state.world, ax - crate.x)
+          ay = crate.y + gapY(state.world, ay - crate.y)
           if (!visible(ax, ay, 120)) continue
           ctx.strokeStyle = '#2a1d10'
           ctx.lineWidth = 4
@@ -857,8 +888,8 @@ function drawMarkers(ctx: CanvasRenderingContext2D, state: State, view: View, po
   for (const car of state.cars) {
     if (!car.alive) continue
     const pose = poseOf(car.seat)
-    const x = view.x + view.w / 2 + (pose.x - cx) * zoom
-    const y = view.y + view.h / 2 + (pose.y - cy) * zoom
+    const x = view.x + view.w / 2 + gapX(state.world, pose.x - cx) * zoom
+    const y = view.y + view.h / 2 + gapY(state.world, pose.y - cy) * zoom
     ctx.save()
     ctx.translate(x, y)
     ctx.rotate(pose.heading)
@@ -882,8 +913,8 @@ function drawNames(ctx: CanvasRenderingContext2D, state: State, view: View, pose
   for (const car of state.cars) {
     if (car.seat === view.seat || !car.name || !car.alive) continue
     const at = poseOf(car.seat)
-    const px = view.x + view.w / 2 + (at.x - cx) * zoom
-    const py = view.y + view.h / 2 + (at.y - cy) * zoom - Math.max(34, 56 * zoom)
+    const px = view.x + view.w / 2 + gapX(state.world, at.x - cx) * zoom
+    const py = view.y + view.h / 2 + gapY(state.world, at.y - cy) * zoom - Math.max(34, 56 * zoom)
     if (px < view.x - 60 || px > view.x + view.w + 60 || py < view.y - 20 || py > view.y + view.h + 20) continue
     ctx.save()
     ctx.font = '700 13px Bahnschrift, system-ui, sans-serif'
@@ -906,8 +937,8 @@ function drawPointer(ctx: CanvasRenderingContext2D, state: State, view: View, cx
 }
 
 function drawPointerAt(ctx: CanvasRenderingContext2D, state: State, foe: Car, view: View, cx: number, cy: number, zoom: number): void {
-  const dx = (foe.rig.x - cx) * zoom
-  const dy = (foe.rig.y - cy) * zoom
+  const dx = gapX(state.world, foe.rig.x - cx) * zoom
+  const dy = gapY(state.world, foe.rig.y - cy) * zoom
   const halfW = view.w / 2 - 30
   const halfH = view.h / 2 - 30
   if (Math.abs(dx) < halfW + 30 && Math.abs(dy) < halfH + 30) return
@@ -930,7 +961,7 @@ function drawPointerAt(ctx: CanvasRenderingContext2D, state: State, foe: Car, vi
   ctx.fill()
   ctx.stroke()
   ctx.restore()
-  const metres = Math.round(Math.hypot(foe.rig.x - cx, foe.rig.y - cy) / 40)
+  const metres = Math.round(Math.hypot(dx, dy) / zoom / 40)
   ctx.font = '700 12px system-ui, sans-serif'
   ctx.textAlign = 'center'
   ctx.fillStyle = '#fff'
@@ -947,10 +978,11 @@ const GOAL_WORDS: Record<Objective['what'], string> = { gas: 'GAS', token: 'TOKE
  * it when it is on screen, an arrow at the edge with how far when it is not.
  * Nothing for a chase, which the other car's own arrow already points at.
  */
-function drawGoal(ctx: CanvasRenderingContext2D, goal: Objective | null, view: View, cx: number, cy: number, zoom: number, time: number): void {
+function drawGoal(ctx: CanvasRenderingContext2D, state: State, goal: Objective | null, view: View, cx: number, cy: number, zoom: number, time: number): void {
   if (!goal || goal.what === 'car') return
-  const dx = (goal.x - cx) * zoom
-  const dy = (goal.y - cy) * zoom
+  // The short way to it, which in a wraparound arena may be across an edge.
+  const dx = gapX(state.world, goal.x - cx) * zoom
+  const dy = gapY(state.world, goal.y - cy) * zoom
   const halfW = view.w / 2 - 30
   const halfH = view.h / 2 - 30
   const words = GOAL_WORDS[goal.what]
@@ -991,7 +1023,7 @@ function drawGoal(ctx: CanvasRenderingContext2D, goal: Objective | null, view: V
   ctx.fill()
   ctx.stroke()
   ctx.restore()
-  const metres = Math.round(Math.hypot(goal.x - cx, goal.y - cy) / 40)
+  const metres = Math.round(Math.hypot(dx, dy) / zoom / 40)
   const lx = -Math.cos(angle) * 30
   const ly = -Math.sin(angle) * 30
   ctx.strokeText(`${words} ${metres} m`, lx, ly + 4)
@@ -1105,7 +1137,17 @@ function drawMinimap(ctx: CanvasRenderingContext2D, state: State, view: View, te
     ctx.stroke()
   } else {
     ctx.strokeStyle = 'rgba(255,255,255,0.6)'
-    ctx.strokeRect(x + (cx - halfW) * k, y + (cy - halfH) * k, halfW * 2 * k, halfH * 2 * k)
+    if (world.wrap) {
+      // What the view shows, which may be some of each side of the arena.
+      ctx.beginPath()
+      ctx.rect(x, y, width, height)
+      ctx.clip()
+      const bx = cx - Math.floor(cx / world.width) * world.width
+      const by = cy - Math.floor(cy / world.height) * world.height
+      for (const oy of [-world.height, 0, world.height]) {
+        for (const ox of [-world.width, 0, world.width]) ctx.strokeRect(x + (bx + ox - halfW) * k, y + (by + oy - halfH) * k, halfW * 2 * k, halfH * 2 * k)
+      }
+    } else ctx.strokeRect(x + (cx - halfW) * k, y + (cy - halfH) * k, halfW * 2 * k, halfH * 2 * k)
   }
   ctx.restore()
 }
@@ -1116,8 +1158,8 @@ function drawMinimap(ctx: CanvasRenderingContext2D, state: State, view: View, te
 function edgeArrow(ctx: CanvasRenderingContext2D, eye: Projector, x: number, y: number, colour: string, words: string, big: boolean): void {
   const view = eye.view
   // Which way it lies from where the camera faces: ahead is up the screen, to its right is right.
-  const dx = x - eye.x
-  const dy = y - eye.y
+  const dx = eye.gapX(x - eye.x)
+  const dy = eye.gapY(y - eye.y)
   const ahead = dx * Math.cos(eye.yaw) + dy * Math.sin(eye.yaw)
   const right = -dx * Math.sin(eye.yaw) + dy * Math.cos(eye.yaw)
   const halfW = view.w / 2 - 30
@@ -1183,7 +1225,7 @@ function drawOverlay3d(ctx: CanvasRenderingContext2D, state: State, eye: Project
   ctx.font = '800 20px system-ui, sans-serif'
   for (const f of effects.floats) {
     // Words are for what is near: across the arena they would only be clutter.
-    const away = Math.hypot(f.x - eye.x, f.y - eye.y)
+    const away = Math.hypot(eye.gapX(f.x - eye.x), eye.gapY(f.y - eye.y))
     if (away > 1100) continue
     const p = eye.toScreen(f.x, f.y, 44 + f.age * 46)
     if (!inside(p, -60)) continue

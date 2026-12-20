@@ -40,7 +40,7 @@ import {
   type RacingTune,
 } from '@ccllc/arcade/racing'
 import { FINGERPRINT_SEED, mixFloat, mixInt, nextInt, nextRandom, type RandomState } from '@ccllc/coop/determinism'
-import { GATE_RADIUS, PIT, TILE, WALL_CLEAR, WALL_TOP, ZIPPER_RADIUS, buildArena, discClear, solidAt, spotAim, tileAt, type ArenaDoc, type ArenaWorld, type Spot } from './arena.js'
+import { GATE_RADIUS, PIT, TILE, WALL_CLEAR, WALL_TOP, ZIPPER_RADIUS, buildArena, discClear, gapX, gapY, onArena, solidAt, spotAim, tileAt, wrapX, wrapY, type ArenaDoc, type ArenaWorld, type Spot } from './arena.js'
 import { BRAKE, FIRE, GAS, HANDBRAKE, LEFT, RIGHT, SPECIAL, NAME_LENGTH, held, nameCodeOf, nameCodeOk, type Input } from './input.js'
 import { CAR_MODELS, GUN_STYLES, PAINT_COUNT, armourFactor, gunFactor, handlingFactor, modelOf, normalizeModel, normalizePaint, speedFactor, tankFactor, type CarModel } from './cars.js'
 import { modeInfo, normalizeMode, type GameMode } from './modes.js'
@@ -117,8 +117,8 @@ export function nearestFoe(state: State, seat: number, any = false): Car | undef
   let bestD = Infinity
   for (const car of state.cars) {
     if (sameSide(state, car.seat, seat) || (!any && !car.alive)) continue
-    const dx = car.rig.x - me.rig.x
-    const dy = car.rig.y - me.rig.y
+    const dx = gapX(state.world, car.rig.x - me.rig.x)
+    const dy = gapY(state.world, car.rig.y - me.rig.y)
     const d = dx * dx + dy * dy
     if (d < bestD) {
       bestD = d
@@ -511,15 +511,15 @@ function startPlace(state: State, spawn: { x: number; y: number; angle: number }
   const gap = 150
   const offsets: Array<[number, number]> = [[0, 0], [1, 0], [-1, 0], [0, 1], [1, 1], [-1, 1], [2, 0], [-2, 0], [0, 2], [2, 1], [-2, 1], [1, 2], [-1, 2]]
   for (const [across, back] of offsets) {
-    const x = spawn.x + (ax * across + bx * back) * gap
-    const y = spawn.y + (ay * across + by * back) * gap
+    const x = wrapX(state.world, spawn.x + (ax * across + bx * back) * gap)
+    const y = wrapY(state.world, spawn.y + (ay * across + by * back) * gap)
     // The spot itself is the arena maker's choice; beside it has to be open ground.
     if ((across !== 0 || back !== 0) && !discClear(state.world, x, y, 60)) continue
     let taken = false
     for (const car of state.cars) {
       if (car.seat === seat || !car.alive) continue
-      const dx = car.rig.x - x
-      const dy = car.rig.y - y
+      const dx = gapX(state.world, car.rig.x - x)
+      const dy = gapY(state.world, car.rig.y - y)
       if (dx * dx + dy * dy < 120 * 120) taken = true
     }
     if (!taken) return { x, y }
@@ -568,7 +568,7 @@ function takeModel(state: State, car: Car, model: number): void {
 
 export function createMatch(seed: number, setup: MatchSetupLike, world?: ArenaWorld): State {
   const rules = normalizeRules(setup.rules)
-  const arena = world ?? buildArena(setup.arena)
+  const arena = world ?? buildArena(setup.arena, { wrap: rules.wrap > 0 })
   // The hard ceiling on any car's speed, nitro and all: 1800 up to a top speed of 2×, rising with it past that.
   const maxSpeed = Math.max(1800, 900 * rules.carSpeed)
   const feel = normalizeRacingFeel({ preset: 'stadium', maxSpeed, maxYaw: 12, wallBounce: 0.35, wallFriction: 0.25, carBounce: 0.4, spinTicks: 60, gravity: 1400 })
@@ -865,6 +865,8 @@ function driveCar(state: State, car: Car, input: Input): void {
       if (bump > wall) wall = bump
     }
   }
+  // Off one edge of a wraparound arena is on at the other.
+  onArena(world, rig)
   if (wall > 260) state.events.push({ type: 'wall', seat: car.seat, x: rig.x, y: rig.y, speed: wall })
   if (lift > 0) state.events.push({ type: 'jump', seat: car.seat, x: rig.x, y: rig.y, lift })
   if (landed > 0) state.events.push({ type: 'land', seat: car.seat, x: rig.x, y: rig.y, speed: landed })
@@ -879,8 +881,8 @@ function driveCar(state: State, car: Car, input: Input): void {
     for (const slick of state.slicks) {
       if (oiled) break
       if (slick.owner === car.seat && slick.life > (rules.oilSeconds - 1) * TPS) continue
-      const dx = rig.x - slick.x
-      const dy = rig.y - slick.y
+      const dx = gapX(state.world, rig.x - slick.x)
+      const dy = gapY(state.world, rig.y - slick.y)
       if (dx * dx + dy * dy < SLICK_RADIUS * SLICK_RADIUS) oiled = true
     }
     if (oiled) {
@@ -917,8 +919,8 @@ function driveCar(state: State, car: Car, input: Input): void {
 function meetZippers(state: State, car: Car, gas: boolean): void {
   const rig = car.rig
   for (const zipper of state.world.zippers) {
-    const dx = rig.x - zipper.x
-    const dy = rig.y - zipper.y
+    const dx = gapX(state.world, rig.x - zipper.x)
+    const dy = gapY(state.world, rig.y - zipper.y)
     if (dx * dx + dy * dy >= ZIPPER_RADIUS * ZIPPER_RADIUS) continue
     const strong = !gas
     const worth = strong ? ZIP_COAST : 1
@@ -981,8 +983,13 @@ function collideSolids(rig: RacingCarState, tune: RacingTune, world: ArenaWorld,
       let py = 0
       for (let row = r0; row <= r1; row += 1) {
         for (let col = c0; col <= c1; col += 1) {
-          if (col < 0 || row < 0 || col >= world.cols || row >= world.rows) continue
-          if (world.solid[row * world.cols + col] !== 1) continue
+          if (world.wrap) {
+            // The tile across the edge is the one on the far side; where it stands is still beside the car.
+            if (world.solid[(((row % world.rows) + world.rows) % world.rows) * world.cols + (((col % world.cols) + world.cols) % world.cols)] !== 1) continue
+          } else {
+            if (col < 0 || row < 0 || col >= world.cols || row >= world.rows) continue
+            if (world.solid[row * world.cols + col] !== 1) continue
+          }
           const x0 = col * TILE
           const y0 = row * TILE
           const qx = cx < x0 ? x0 : cx > x0 + TILE ? x0 + TILE : cx
@@ -1076,6 +1083,12 @@ function collidePair(state: State, a: Car, b: Car): void {
   let hardest = 0
   let hx = 0
   let hy = 0
+  // Across an edge of a wraparound arena, b is met where it is nearest a, and put back after.
+  const { world } = state
+  const shiftX = world.wrap ? gapX(world, b.rig.x - a.rig.x) - (b.rig.x - a.rig.x) : 0
+  const shiftY = world.wrap ? gapY(world, b.rig.y - a.rig.y) - (b.rig.y - a.rig.y) : 0
+  b.rig.x += shiftX
+  b.rig.y += shiftY
   for (let i = 0; i < 2; i += 1) {
     for (let j = 0; j < 2; j += 1) {
       const ra = i === 0 ? ta.reach : -ta.reach
@@ -1102,6 +1115,12 @@ function collidePair(state: State, a: Car, b: Car): void {
         hy = py
       }
     }
+  }
+  b.rig.x -= shiftX
+  b.rig.y -= shiftY
+  if (world.wrap) {
+    onArena(world, a.rig)
+    onArena(world, b.rig)
   }
   if (hardest > 200) state.events.push({ type: 'crash', x: hx, y: hy, speed: hardest })
   if (hardest > 320 && rules.ramDamage > 0 && !sameSide(state, a.seat, b.seat)) {
@@ -1209,15 +1228,15 @@ function fireFlame(state: State, car: Car): void {
   car.gunCooldown = FLAME_BEAT
   for (const other of state.cars) {
     if (!other.alive || sameSide(state, other.seat, car.seat) || other.shield > 0) continue
-    const dx = other.rig.x - rig.x
-    const dy = other.rig.y - rig.y
+    const dx = gapX(state.world, other.rig.x - rig.x)
+    const dy = gapY(state.world, other.rig.y - rig.y)
     const d = hypot(dx, dy)
     const theirs = tuneOf(state, other)
     if (d > rules.flameRange + theirs.radius) continue
     const off = normalizeAngle(atan2(dy, dx) - rig.heading)
     // Inside the cone, or nose to door: close enough the flame cannot miss.
     if (Math.abs(off) > FLAME_CONE && d > tune.reach + theirs.radius) continue
-    if (!lineOpen(state.world, rig.x, rig.y, other.rig.x, other.rig.y)) continue
+    if (!lineOpen(state.world, rig.x, rig.y, rig.x + dx, rig.y + dy)) continue
     other.burning = Math.max(other.burning, Math.round(rules.burnSeconds * TPS))
     other.burnBy = car.seat
     other.lastHitBy = car.seat
@@ -1226,12 +1245,12 @@ function fireFlame(state: State, car: Car): void {
   // A barrel in the flame catches, and goes up a moment later.
   for (const barrel of state.barrels) {
     if (barrel.down > 0 || barrel.fuse > 0) continue
-    const dx = barrel.x - rig.x
-    const dy = barrel.y - rig.y
+    const dx = gapX(state.world, barrel.x - rig.x)
+    const dy = gapY(state.world, barrel.y - rig.y)
     const d = hypot(dx, dy)
     if (d > rules.flameRange + BARREL_RADIUS) continue
     if (Math.abs(normalizeAngle(atan2(dy, dx) - rig.heading)) > FLAME_CONE && d > tune.reach + BARREL_RADIUS) continue
-    if (!lineOpen(state.world, rig.x, rig.y, barrel.x, barrel.y)) continue
+    if (!lineOpen(state.world, rig.x, rig.y, rig.x + dx, rig.y + dy)) continue
     light(state, barrel, car.seat, BARREL_CATCH)
   }
   const c = cos(rig.heading)
@@ -1264,26 +1283,26 @@ function useSpecial(state: State, car: Car): void {
   const s = sin(rig.heading)
   const kind = car.special
   if (kind === 'oil') {
-    state.slicks.push({ x: rig.x - c * (TAIL + 30), y: rig.y - s * (TAIL + 30), life: Math.round(state.rules.oilSeconds * TPS), owner: car.seat })
+    state.slicks.push(onArena(state.world, { x: rig.x - c * (TAIL + 30), y: rig.y - s * (TAIL + 30), life: Math.round(state.rules.oilSeconds * TPS), owner: car.seat }))
     car.specialCooldown = Math.round(0.4 * TPS)
   } else if (kind === 'bomb') {
-    state.bombs.push({ x: rig.x - c * (TAIL + 16), y: rig.y - s * (TAIL + 16), fuse: BOMB_FUSE, owner: car.seat })
+    state.bombs.push(onArena(state.world, { x: rig.x - c * (TAIL + 16), y: rig.y - s * (TAIL + 16), fuse: BOMB_FUSE, owner: car.seat }))
     car.specialCooldown = Math.round(0.5 * TPS)
   } else if (kind === 'missile') {
-    state.missiles.push({ x: rig.x + c * (NOSE + 10), y: rig.y + s * (NOSE + 10), heading: rig.heading, life: MISSILE_LIFE, owner: car.seat })
+    state.missiles.push(onArena(state.world, { x: rig.x + c * (NOSE + 10), y: rig.y + s * (NOSE + 10), heading: rig.heading, life: MISSILE_LIFE, owner: car.seat }))
     car.specialCooldown = Math.round(0.6 * TPS)
   } else if (kind === 'nitro') {
     car.nitroTicks = Math.round(state.rules.nitroSeconds * TPS)
     car.specialCooldown = car.nitroTicks
   } else if (kind === 'mine') {
     if (state.mines.length >= MAX_MINES) state.mines.shift()
-    state.mines.push({ x: rig.x - c * (TAIL + 22), y: rig.y - s * (TAIL + 22), arm: MINE_ARM, owner: car.seat })
+    state.mines.push(onArena(state.world, { x: rig.x - c * (TAIL + 22), y: rig.y - s * (TAIL + 22), arm: MINE_ARM, owner: car.seat }))
     car.specialCooldown = Math.round(0.5 * TPS)
   } else if (kind === 'emp') {
     // Everyone else in reach stalls, shield or no: it is the engine, not the armour.
     for (const other of state.cars) {
       if (!other.alive || sameSide(state, other.seat, car.seat)) continue
-      if (hypot(other.rig.x - rig.x, other.rig.y - rig.y) > state.rules.empRadius) continue
+      if (hypot(gapX(state.world, other.rig.x - rig.x), gapY(state.world, other.rig.y - rig.y)) > state.rules.empRadius) continue
       other.stalled = Math.round(state.rules.empSeconds * TPS)
       other.nitroTicks = 0
     }
@@ -1305,8 +1324,8 @@ function inCar(state: State, car: Car, x: number, y: number, pad: number): boole
   if (rig.z > AIR_OVER) return false
   const c = cos(rig.heading)
   const s = sin(rig.heading)
-  const dx = x - rig.x
-  const dy = y - rig.y
+  const dx = gapX(state.world, x - rig.x)
+  const dy = gapY(state.world, y - rig.y)
   let along = dx * c + dy * s
   if (along > tune.reach) along = tune.reach
   if (along < -tune.reach) along = -tune.reach
@@ -1326,6 +1345,7 @@ function moveBullets(state: State): void {
     for (let half = 0; half < 2; half += 1) {
       bullet.x += (bullet.vx * DT) / 2
       bullet.y += (bullet.vy * DT) / 2
+      onArena(world, bullet)
       if (solidAt(world, bullet.x, bullet.y)) {
         state.events.push({ type: 'hit', seat: -1, by: bullet.owner, x: bullet.x, y: bullet.y, damage: 0 })
         continue outer
@@ -1361,21 +1381,22 @@ function moveMissiles(state: State): void {
     let targetD = Infinity
     for (const car of state.cars) {
       if (!car.alive || sameSide(state, car.seat, missile.owner)) continue
-      const dx = car.rig.x - missile.x
-      const dy = car.rig.y - missile.y
+      const dx = gapX(state.world, car.rig.x - missile.x)
+      const dy = gapY(state.world, car.rig.y - missile.y)
       if (dx * dx + dy * dy < targetD) {
         targetD = dx * dx + dy * dy
         target = car
       }
     }
     if (target && missile.life < MISSILE_LIFE - 8) {
-      const want = atan2(target.rig.y - missile.y, target.rig.x - missile.x)
+      const want = atan2(gapY(state.world, target.rig.y - missile.y), gapX(state.world, target.rig.x - missile.x))
       const turn = normalizeAngle(want - missile.heading)
       const most = MISSILE_TURN * DT
       missile.heading = normalizeAngle(missile.heading + (turn > most ? most : turn < -most ? -most : turn))
     }
     missile.x += cos(missile.heading) * MISSILE_SPEED * DT
     missile.y += sin(missile.heading) * MISSILE_SPEED * DT
+    onArena(state.world, missile)
     missile.life -= 1
     let burst = missile.life <= 0 || solidAt(state.world, missile.x, missile.y)
     for (const car of state.cars) if (!burst && car.alive && !sameSide(state, car.seat, missile.owner) && inCar(state, car, missile.x, missile.y, 6)) burst = true
@@ -1400,8 +1421,8 @@ function tickBombs(state: State): void {
     if (!go && BOMB_FUSE - bomb.fuse > BOMB_ARM) {
       for (const car of state.cars) {
         if (!car.alive || sameSide(state, car.seat, bomb.owner)) continue
-        const dx = car.rig.x - bomb.x
-        const dy = car.rig.y - bomb.y
+        const dx = gapX(state.world, car.rig.x - bomb.x)
+        const dy = gapY(state.world, car.rig.y - bomb.y)
         if (dx * dx + dy * dy < BOMB_TRIGGER * BOMB_TRIGGER) go = true
       }
     }
@@ -1454,17 +1475,17 @@ function explode(state: State, x: number, y: number, radius: number, damage: num
   // A blast sets off every barrel it reaches, a beat later, so a row of them goes up in turn.
   for (const barrel of state.barrels) {
     if (barrel.down > 0 || barrel.fuse > 0) continue
-    if (hypot(barrel.x - x, barrel.y - y) < radius + BARREL_RADIUS) light(state, barrel, owner, BARREL_CHAIN)
+    if (hypot(gapX(state.world, barrel.x - x), gapY(state.world, barrel.y - y)) < radius + BARREL_RADIUS) light(state, barrel, owner, BARREL_CHAIN)
   }
   // A blast cuts every line it reaches that is not its owner's.
   for (const crate of state.crates) {
     if (crate.carrier < 0 || sameSide(state, crate.carrier, owner)) continue
-    if (hypot(crate.x - x, crate.y - y) < radius + CRATE_RADIUS) cutLine(state, crate.carrier, crate.link)
+    if (hypot(gapX(state.world, crate.x - x), gapY(state.world, crate.y - y)) < radius + CRATE_RADIUS) cutLine(state, crate.carrier, crate.link)
   }
   for (const car of state.cars) {
     if (!car.alive) continue
-    const dx = car.rig.x - x
-    const dy = car.rig.y - y
+    const dx = gapX(state.world, car.rig.x - x)
+    const dy = gapY(state.world, car.rig.y - y)
     const d = hypot(dx, dy)
     const reach = radius + tuneOf(state, car).radius
     if (d >= reach) continue
@@ -1504,8 +1525,8 @@ function barrelAt(state: State, x: number, y: number, pad: number): Barrel | und
   const reach = BARREL_RADIUS + pad
   for (const barrel of state.barrels) {
     if (barrel.down > 0) continue
-    const dx = x - barrel.x
-    const dy = y - barrel.y
+    const dx = gapX(state.world, x - barrel.x)
+    const dy = gapY(state.world, y - barrel.y)
     if (dx * dx + dy * dy <= reach * reach) return barrel
   }
   return undefined
@@ -1536,15 +1557,18 @@ function collideBarrels(state: State, car: Car, tune: RacingTune): number {
       const along = disc === 0 ? tune.reach : -tune.reach
       const cx = rig.x + cos(rig.heading) * along
       const cy = rig.y + sin(rig.heading) * along
-      const dx = cx - barrel.x
-      const dy = cy - barrel.y
+      const dx = gapX(state.world, cx - barrel.x)
+      const dy = gapY(state.world, cy - barrel.y)
+      // Where the barrel stands beside the car: across an edge, in a wraparound arena.
+      const bx = cx - dx
+      const by = cy - dy
       const touch = tune.radius + BARREL_RADIUS
       const d2 = dx * dx + dy * dy
       if (d2 >= touch * touch) continue
       const d = Math.sqrt(d2)
       const nx = d > 1e-6 ? dx / d : 1
       const ny = d > 1e-6 ? dy / d : 0
-      const hit = resolveFixed(rig, tune, barrel.x + nx * BARREL_RADIUS, barrel.y + ny * BARREL_RADIUS, nx, ny, touch - d, state.feel.wallBounce, state.feel.wallFriction)
+      const hit = resolveFixed(rig, tune, bx + nx * BARREL_RADIUS, by + ny * BARREL_RADIUS, nx, ny, touch - d, state.feel.wallBounce, state.feel.wallFriction)
       if (hit > hardest) hardest = hit
       if (hit > BARREL_RAM) light(state, barrel, car.seat, BARREL_CATCH / 2)
     }
@@ -1614,13 +1638,13 @@ function pickFrom(state: State, table: ReadonlyArray<[PickupKind, number]>): Pic
 
 function occupied(state: State, x: number, y: number): boolean {
   for (const pickup of state.pickups) {
-    const dx = pickup.x - x
-    const dy = pickup.y - y
+    const dx = gapX(state.world, pickup.x - x)
+    const dy = gapY(state.world, pickup.y - y)
     if (dx * dx + dy * dy < 80 * 80) return true
   }
   for (const crate of state.crates) {
-    const dx = crate.x - x
-    const dy = crate.y - y
+    const dx = gapX(state.world, crate.x - x)
+    const dy = gapY(state.world, crate.y - y)
     if (dx * dx + dy * dy < 80 * 80) return true
   }
   return false
@@ -1852,8 +1876,8 @@ function spillTokens(state: State, car: Car): void {
   for (let i = 0; i < count; i += 1) {
     const angle = nextRandom(state) * Math.PI * 2
     const reach = 70 + nextRandom(state) * 150
-    let x = Math.round(car.rig.x + cos(angle) * reach)
-    let y = Math.round(car.rig.y + sin(angle) * reach)
+    let x = wrapX(world, Math.round(car.rig.x + cos(angle) * reach))
+    let y = wrapY(world, Math.round(car.rig.y + sin(angle) * reach))
     if (!discClear(world, x, y, 18)) {
       const place = placeFor(state, world.tokens, true)
       if (!place) continue
@@ -1900,6 +1924,8 @@ function stepCrate(state: State, crate: Crate, anchor: { x: number; y: number } 
   const y0 = crate.y
   let x = x0 + crate.vx * DT
   let y = y0 + crate.vy * DT
+  // Across an edge of a wraparound arena the line is the short one: the anchor is taken where it is nearest the crate.
+  if (anchor && world.wrap) anchor = { x: x + gapX(world, anchor.x - x), y: y + gapY(world, anchor.y - y) }
   if (anchor) {
     const dx = x - anchor.x
     const dy = y - anchor.y
@@ -1912,14 +1938,16 @@ function stepCrate(state: State, crate: Crate, anchor: { x: number; y: number } 
     const rig = state.cars[crate.carrier]!.rig
     const from = crate.link === 0 ? rig : anchor
     const gap = crate.link === 0 ? KEEP_OFF_CAR : CRATE_RADIUS * 2
-    const ox = x - from.x
-    const oy = y - from.y
+    const fx = x - gapX(world, x - from.x)
+    const fy = y - gapY(world, y - from.y)
+    const ox = x - fx
+    const oy = y - fy
     const o = hypot(ox, oy)
     if (o < gap) {
       const nx = o > 1e-6 ? ox / o : -cos(rig.heading)
       const ny = o > 1e-6 ? oy / o : -sin(rig.heading)
-      x = from.x + nx * gap
-      y = from.y + ny * gap
+      x = fx + nx * gap
+      y = fy + ny * gap
     }
   }
   if (!crateFits(world, x, y)) {
@@ -1940,8 +1968,8 @@ function stepCrate(state: State, crate: Crate, anchor: { x: number; y: number } 
     crate.vx *= CRATE_TOP_SPEED / speed
     crate.vy *= CRATE_TOP_SPEED / speed
   }
-  crate.x = x
-  crate.y = y
+  crate.x = wrapX(world, x)
+  crate.y = wrapY(world, y)
   if (anchor && hypot(x - anchor.x, y - anchor.y) > ROPE * SNAG) cutLine(state, crate.carrier, crate.link)
 }
 
@@ -1968,8 +1996,8 @@ function shootCrate(state: State, bullet: Bullet): boolean {
   for (const crate of state.crates) {
     // Your own crates let your bullets through: a reverse gun fires over them.
     if (crate.carrier >= 0 && sameSide(state, crate.carrier, bullet.owner)) continue
-    const dx = bullet.x - crate.x
-    const dy = bullet.y - crate.y
+    const dx = gapX(state.world, bullet.x - crate.x)
+    const dy = gapY(state.world, bullet.y - crate.y)
     if (dx * dx + dy * dy >= reach * reach) continue
     if (crate.carrier >= 0) {
       crate.hold -= bullet.damage
@@ -1996,8 +2024,8 @@ function runCrates(state: State): void {
     for (const car of state.cars) {
       if (!car.alive || car.towing >= rules.maxTow || crate.guardSeat === car.seat) continue
       if ((crate.lane >= 0 && crate.lane !== car.seat) || car.rig.z > AIR_OVER) continue
-      const dx = crate.x - car.rig.x
-      const dy = crate.y - car.rig.y
+      const dx = gapX(state.world, crate.x - car.rig.x)
+      const dy = gapY(state.world, crate.y - car.rig.y)
       if (dx * dx + dy * dy >= CRATE_GRAB * CRATE_GRAB) continue
       for (const other of state.crates) if (other.carrier === car.seat) other.link += 1
       crate.carrier = car.seat
@@ -2022,7 +2050,7 @@ function runCrates(state: State): void {
     const crate = state.crates[i]!
     // In a trial every car hauls to the one base, the red one: the same course for each.
     const base = crate.carrier >= 0 ? world.bases[state.trial ? 0 : teamOf(state, crate.carrier)] : undefined
-    if (!base || hypot(crate.x - base.x, crate.y - base.y) >= BASE_RADIUS) {
+    if (!base || hypot(gapX(state.world, crate.x - base.x), gapY(state.world, crate.y - base.y)) >= BASE_RADIUS) {
       i += 1
       continue
     }
@@ -2084,7 +2112,7 @@ function runFlags(state: State): void {
       // Home with their flag, while your own is home too: a capture.
       const own = state.flags[teamOf(state, car.seat)]
       const base = world.bases[teamOf(state, car.seat)]!
-      if (own && own.home && hypot(car.rig.x - base.x, car.rig.y - base.y) < BASE_RADIUS) {
+      if (own && own.home && hypot(gapX(state.world, car.rig.x - base.x), gapY(state.world, car.rig.y - base.y)) < BASE_RADIUS) {
         car.score += 1
         car.carryDamage = 0
         sendHome(state, flag)
@@ -2102,7 +2130,7 @@ function runFlags(state: State): void {
       }
     }
     for (const car of state.cars) {
-      if (!car.alive || hypot(car.rig.x - flag.x, car.rig.y - flag.y) >= FLAG_REACH) continue
+      if (!car.alive || hypot(gapX(state.world, car.rig.x - flag.x), gapY(state.world, car.rig.y - flag.y)) >= FLAG_REACH) continue
       if (teamOf(state, car.seat) === flag.seat) {
         // Your own side's flag, dropped: touching it sends it home.
         if (flag.home) continue
@@ -2130,7 +2158,7 @@ function runPads(state: State): void {
     let count = 0
     for (const car of state.cars) {
       if (!car.alive) continue
-      if (hypot(car.rig.x - pad.x, car.rig.y - pad.y) >= PAD_RADIUS) continue
+      if (hypot(gapX(state.world, car.rig.x - pad.x), gapY(state.world, car.rig.y - pad.y)) >= PAD_RADIUS) continue
       if (hypot(car.rig.vx, car.rig.vy) >= PARK_SPEED) continue
       const side = teamOf(state, car.seat)
       if (side === on) continue
@@ -2193,7 +2221,7 @@ export function objectiveFor(state: State, seat: number): Objective | null {
   const foe = nearestFoe(state, seat)
   if (!car) return null
   const { x, y } = car.rig
-  const far = (px: number, py: number) => hypot(px - x, py - y)
+  const far = (px: number, py: number) => hypot(gapX(state.world, px - x), gapY(state.world, py - y))
   const side = teamOf(state, seat)
   const home = state.world.bases[side % state.world.bases.length]!
   // Low on gas, in any mode, the nearest can comes first: a dry car scores nothing.
@@ -2373,7 +2401,7 @@ function respawnCar(state: State, car: Car): void {
     let d = Infinity
     for (const other of state.cars) {
       if (!other.alive || sameSide(state, other.seat, car.seat)) continue
-      d = Math.min(d, hypot(spawn.x - other.rig.x, spawn.y - other.rig.y))
+      d = Math.min(d, hypot(gapX(state.world, spawn.x - other.rig.x), gapY(state.world, spawn.y - other.rig.y)))
     }
     if (d === Infinity) d = 0
     if (d > bestDistance) {
@@ -2464,8 +2492,8 @@ function runTrial(state: State): void {
     if (car.finish >= 0) continue
     const gate = car.alive ? plan.gates[car.gate] : undefined
     if (gate) {
-      const dx = car.rig.x - gate.x
-      const dy = car.rig.y - gate.y
+      const dx = gapX(state.world, car.rig.x - gate.x)
+      const dy = gapY(state.world, car.rig.y - gate.y)
       if (dx * dx + dy * dy < GATE_RADIUS * GATE_RADIUS) {
         car.gate += 1
         car.score += 1

@@ -25,17 +25,50 @@ export const PIT_DEPTH = TILE_TERRAIN_DEFAULTS.pitDepth
 /** How each ground kind stands: rock is a mound, concrete a block, a pit a hole. */
 const STANDS: readonly TileStand[] = GROUND.map((kind) => (kind.char === '#' ? 'mound' : kind.char === 'c' ? 'block' : kind.char === 'p' ? 'pit' : 'floor'))
 
-type Grid = Pick<ArenaWorld, 'cols' | 'rows' | 'cells'>
+type Grid = Pick<ArenaWorld, 'cols' | 'rows' | 'cells'> & { wrap?: boolean }
 
-/** One arena's terrain, built once however many times it is asked for. */
+/**
+ * A wraparound arena three times over each way: itself in the middle and
+ * itself again on every side, which is what is seen past its edges. Built
+ * as one map so rock that crosses an edge is one piece of rock, with a face
+ * wherever it meets open ground and none where it meets itself.
+ */
+function tiled(world: Grid): Grid {
+  const cols = world.cols * 3
+  const rows = world.rows * 3
+  const cells = new Uint8Array(cols * rows)
+  for (let row = 0; row < rows; row += 1) {
+    for (let col = 0; col < cols; col += 1) cells[row * cols + col] = world.cells[(row % world.rows) * world.cols + (col % world.cols)]!
+  }
+  return { cols, rows, cells }
+}
+
+/**
+ * One arena's terrain, built once however many times it is asked for. A
+ * walled arena has GameBase's rim of rock round it. A wraparound one has
+ * none: it is built three times over (see `tiled`), and its mesh starts
+ * one arena up and to the left of the arena itself: `wallsOrigin`.
+ */
 const built = new WeakMap<Grid, TileTerrain>()
 export function terrainOf(world: Grid): TileTerrain {
   let found = built.get(world)
   if (!found) {
-    found = buildTileTerrain(world, { tile: TILE, stand: STANDS })
+    found = world.wrap ? buildTileTerrain(tiled(world), { tile: TILE, stand: STANDS, rimTiles: 0 }) : buildTileTerrain(world, { tile: TILE, stand: STANDS })
     built.set(world, found)
   }
   return found
+}
+
+/** Where the terrain's mesh goes: at the arena's own corner, or one arena before it when it is a wraparound arena built three times over. */
+export const wallsOrigin = (world: Grid): { x: number; y: number } => (world.wrap ? { x: -world.cols * TILE, y: -world.rows * TILE } : { x: 0, y: 0 })
+
+/** The height of the top of the tile under a point. Past the edge of a walled arena that is its rim; of a wraparound one, its far side. */
+function topAt(world: Grid, x: number, y: number): number {
+  if (!world.wrap) return terrainOf(world).heightAt(x, y)
+  const width = world.cols * TILE
+  const height = world.rows * TILE
+  // Looked up in the middle one of the three.
+  return terrainOf(world).heightAt(x - Math.floor(x / width) * width + width, y - Math.floor(y / height) * height + height)
 }
 
 /** The highest a tile's top stands, one number per arena tile, 0 for open ground. */
@@ -46,7 +79,15 @@ export const buildWalls = (world: Grid): MeshData => terrainOf(world).mesh
 
 /** The height of the top of the tile under a point, 0 on open ground; past the edge it is as tall as rock gets. */
 export function heightAt(world: Grid, _heights: Float32Array, x: number, y: number): number {
-  return terrainOf(world).heightAt(x, y)
+  return topAt(world, x, y)
+}
+
+/**
+ * The same, for a point that may be past the edge of a wraparound arena:
+ * there, past the edge is the far side, not a wall of rock.
+ */
+export function heightOn(world: Grid, x: number, y: number): number {
+  return topAt(world, x, y)
 }
 
 export const PIT_KIND = GROUND.findIndex((kind) => kind.char === 'p')

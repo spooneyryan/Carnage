@@ -116,6 +116,21 @@ zipper, a ramp, and a pit or a wall to clear). Every part of it can be driven
 to: what a car could not reach is filled with rock. It plays every mode,
 online too, where the host's arena is sent like any other.
 
+### Wraparound
+
+The switch in the corner of the arena's picture on the menu (**Wraparound:
+off / on**) takes down the wall round the arena. Drive off one edge and you
+come on at the opposite one, as fast and facing the same way, and so does
+everything else: bullets, missiles, a blast, the crates on your tow line.
+Rock that is not part of the outer wall stays where it is, and is met from
+the other side too.
+
+It works on every arena, built-in, generated and your own, in every mode
+and in all three views. The nearest way to something may be across an edge:
+the arrows, the minimap and the computer cars all go by the short way. It is
+one of the rules (Settings, Rules, under Match), so it is remembered, and
+online everyone plays by the host's.
+
 ### Ways to win
 
 Pick a mode beside the arena. Wrecking the other car matters in all of them:

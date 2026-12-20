@@ -16,7 +16,7 @@
 import * as THREE from 'three'
 import { burstFrame } from '@ccllc/arcade/burst'
 import type { SpriteAsset } from '@ccllc/arcade/sprite'
-import { BASE_RADIUS, GATE_RADIUS, GROUND, PAD_RADIUS, RAMP_LENGTH, RAMP_WIDTH, TILE, TPS, modelOf, teamOf, type ArenaWorld, type Car, type PickupKind, type State } from '../../sim/index.js'
+import { BASE_RADIUS, GATE_RADIUS, GROUND, PAD_RADIUS, RAMP_LENGTH, RAMP_WIDTH, TILE, TPS, gapX, gapY, modelOf, teamOf, type ArenaWorld, type Car, type PickupKind, type State } from '../../sim/index.js'
 import { LIVERIES, PAINTS, coloursOf, drawBase, drawGate, drawPad, drawPickup, drawZipper } from '../art.js'
 import type { Effects } from '../effects.js'
 import type { View } from '../renderer.js'
@@ -33,7 +33,7 @@ import {
   type GroundPicture,
 } from '@ccllc/arcade/view3d'
 import { buildCar, setGun, type CarRig } from './cars.js'
-import { PIT_DEPTH, PIT_KIND, RAMP_RISE, buildHeights, buildWalls, rampRise, terrainOf } from './ground.js'
+import { PIT_DEPTH, PIT_KIND, RAMP_RISE, buildHeights, buildWalls, heightOn, rampRise, wallsOrigin } from './ground.js'
 import { CHASE_DISTANCE, type Pose } from './rig.js'
 
 export type View3d = 'chase' | 'cockpit'
@@ -69,6 +69,9 @@ export interface Projector {
   x: number
   y: number
   yaw: number
+  /** A difference in x or y made the short way: across an edge, in a wraparound arena. */
+  gapX(d: number): number
+  gapY(d: number): number
 }
 
 export interface Scene3d {
@@ -219,6 +222,7 @@ function groundMaterial(world: ArenaWorld, anisotropy: number): { material: THRE
     shader.uniforms.uKinds = { value: kinds }
     shader.uniforms.uDetail = { value: groundDetail(anisotropy) }
     shader.uniforms.uGrid = { value: new THREE.Vector2(world.cols, world.rows) }
+    shader.uniforms.uWrap = { value: world.wrap ? 1 : 0 }
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vGround;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGround = (modelMatrix * vec4(transformed, 1.0)).xz;')
@@ -229,9 +233,12 @@ function groundMaterial(world: ArenaWorld, anisotropy: number): { material: THRE
         uniform sampler2D uKinds;
         uniform highp sampler2DArray uDetail;
         uniform vec2 uGrid;
+        uniform float uWrap;
         varying vec2 vGround;
         // x: which kind of ground a tile is. y: above a half where it is solid.
         vec2 kindAt(ivec2 cell) {
+          // A wraparound arena's ground goes on past its edge as its far side.
+          if (uWrap > 0.5) cell = ivec2(mod(vec2(cell), uGrid));
           vec4 t = texelFetch(uKinds, clamp(cell, ivec2(0), ivec2(uGrid) - 1), 0);
           return vec2(floor(t.r * 255.0 + 0.5), t.g);
         }`,
@@ -306,6 +313,10 @@ function rampGeometry(): THREE.BufferGeometry {
   geometry.computeVertexNormals()
   return geometry
 }
+
+/** How far past the edge of a wraparound arena shadows are still cast, and effects still drawn. */
+const WRAP_SHADOW = 1400
+const WRAP_SEEN = 1800
 
 export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
   // GameBase's stage (@ccllc/arcade/view3d): the renderer, the sky, the sun and
@@ -509,6 +520,9 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
   const barrels: { group: THREE.Group; body: THREE.MeshStandardMaterial }[] = []
   const ropeGeometry = new THREE.BufferGeometry()
   const ropePoints = new Float32Array(64 * 6)
+  /** The lines where the simulation has them, before a view of a wraparound arena moves them beside itself. */
+  const ropeHome = new Float32Array(64 * 6)
+  let ropeCount = 0
   ropeGeometry.setAttribute('position', new THREE.BufferAttribute(ropePoints, 3).setUsage(THREE.DynamicDrawUsage))
   const ropes = new THREE.LineSegments(ropeGeometry, paints.rope)
   ropes.frustumCulled = false
@@ -542,7 +556,9 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
     heights = buildHeights(world)
 
     const { material, kinds } = groundMaterial(world, anisotropy)
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(world.width, world.height).rotateX(-Math.PI / 2), material)
+    // A wraparound arena is seen past its edges: the floor is three arenas each way, and the shader repeats the ground on it.
+    const reach = world.wrap ? 3 : 1
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(world.width * reach, world.height * reach).rotateX(-Math.PI / 2), material)
     floor.position.set(world.width / 2, 0, world.height / 2)
     floor.receiveShadow = true
     arena.add(floor)
@@ -552,10 +568,13 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
     const walls = meshFromData(THREE, buildWalls(world), wallMaterial)
     walls.castShadow = true
     walls.receiveShadow = true
+    // A wraparound arena's rock is built three arenas each way, as the floor is: it starts one arena before this one.
+    walls.position.set(wallsOrigin(world).x, 0, wallsOrigin(world).y)
     arena.add(walls)
     arenaOwned.push(walls.geometry, wallMaterial)
 
     // Ramps: a wedge each, with a yellow lip to see it by.
+    const ramps = new THREE.Group()
     for (const ramp of world.ramps) {
       const group = new THREE.Group()
       const wedge = mesh(rampShape, paints.ramp, true)
@@ -567,12 +586,27 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
       group.add(wedge, lip)
       group.position.set(ramp.x, 0, ramp.y)
       group.rotation.y = -((ramp.angle ?? 0) * Math.PI) / 180
-      arena.add(group)
+      ramps.add(group)
+    }
+    arena.add(ramps)
+
+    // And the ramps again on each of the eight arenas round this one: the same meshes, moved.
+    if (world.wrap) {
+      for (let j = -1; j <= 1; j += 1) {
+        for (let i = -1; i <= 1; i += 1) {
+          if (i === 0 && j === 0) continue
+          const twin = new THREE.Group()
+          twin.add(ramps.clone())
+          twin.position.set(i * world.width, 0, j * world.height)
+          arena.add(twin)
+        }
+      }
     }
 
     stage.weather(weather(world))
-    // One shadow map over the whole arena.
-    stage.fitShadow(0, 0, world.width, world.height, 300)
+    // One shadow map over the whole arena, and far enough past the edge of a wraparound one for what is seen across it.
+    const past = world.wrap ? WRAP_SHADOW : 0
+    stage.fitShadow(-past, -past, world.width + past * 2, world.height + past * 2, 300)
   }
 
   function barrelAt(index: number): { group: THREE.Group; body: THREE.MeshStandardMaterial } {
@@ -631,7 +665,7 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
       // Off a ramp it is as high as the simulation has it, and never inside the rock it is over; on one, it climbs the slope.
       const flying = car.rig.z > 0
       const slope = flying ? 0 : rampRise(state.world, pose.x, pose.y)
-      const lift = flying ? Math.max(car.rig.z, terrainOf(state.world).heightAt(pose.x, pose.y)) : slope
+      const lift = flying ? Math.max(car.rig.z, heightOn(state.world, pose.x, pose.y)) : slope
       const pitch = flying ? Math.max(-0.3, Math.min(0.36, car.rig.vz / 1500)) : slope > 0 ? Math.atan2(RAMP_RISE, RAMP_LENGTH) : 0
       const ease = dt > 0 ? Math.min(1, dt * 20) : 0
       entry.lift += (lift - entry.lift) * ease
@@ -765,6 +799,9 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
         ay = ahead.y
       }
       const lift = cars.get(crate.carrier)?.lift ?? 0
+      // The short line: across an edge of a wraparound arena, from where the crate is.
+      ax = crate.x + gapX(state.world, ax - crate.x)
+      ay = crate.y + gapY(state.world, ay - crate.y)
       ropePoints.set([ax, 9 + (crate.link === 0 ? lift : 0), ay, crate.x, 12, crate.y], rope * 6)
       const run = ropeRuns[ropeRuns.length - 1]
       if (run && run.lane === crate.lane) run.count += 1
@@ -772,6 +809,8 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
       rope += 1
     }
     crates.end()
+    ropeCount = rope
+    ropeHome.set(ropePoints)
     ropeGeometry.setDrawRange(0, rope * 2)
     ropeGeometry.getAttribute('position').needsUpdate = true
 
@@ -889,15 +928,33 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
     pulses.end()
   }
 
+  /**
+   * Marks and particles are drawn once, not moved for each view like the
+   * things that stand in the arena: so one near an edge of a wraparound
+   * arena is drawn again past the opposite edge, where a view there sees it.
+   */
+  function twins(world: ArenaWorld, x: number, y: number, draw: (ox: number, oy: number) => void): void {
+    draw(0, 0)
+    if (!world.wrap) return
+    const ox = x < WRAP_SEEN ? world.width : x > world.width - WRAP_SEEN ? -world.width : 0
+    const oy = y < WRAP_SEEN ? world.height : y > world.height - WRAP_SEEN ? -world.height : 0
+    if (ox !== 0) draw(ox, 0)
+    if (oy !== 0) draw(0, oy)
+    if (ox !== 0 && oy !== 0) draw(ox, oy)
+  }
+
   function syncEffects(frame: Frame3d): void {
     const { state, effects } = frame
+    const world = state.world
     decals.begin()
-    for (const scorch of effects.scorches) decals.blob(scorch.x, scorch.y, scorch.r, scorch.r, 0, '#0a0806', 0.6 * Math.max(0, 1 - scorch.age / 40), true)
-    for (const skid of effects.skids) decals.stripe(skid.x0, skid.y0, skid.x1, skid.y1, 7, '#14100c', 0.34 * Math.max(0, 1 - skid.age / 25))
+    for (const scorch of effects.scorches) twins(world, scorch.x, scorch.y, (ox, oy) => decals.blob(scorch.x + ox, scorch.y + oy, scorch.r, scorch.r, 0, '#0a0806', 0.6 * Math.max(0, 1 - scorch.age / 40), true))
+    for (const skid of effects.skids) twins(world, skid.x0, skid.y0, (ox, oy) => decals.stripe(skid.x0 + ox, skid.y0 + oy, skid.x1 + ox, skid.y1 + oy, 7, '#14100c', 0.34 * Math.max(0, 1 - skid.age / 25)))
     for (const slick of state.slicks) {
       const fade = Math.min(1, slick.life / 60)
-      decals.blob(slick.x, slick.y, 56, 44, (slick.x % 7) / 7, '#0d0c12', 0.88 * fade)
-      decals.blob(slick.x - 10, slick.y - 8, 24, 10, 0.4, '#8a6cff', 0.25 * fade)
+      twins(world, slick.x, slick.y, (ox, oy) => {
+        decals.blob(slick.x + ox, slick.y + oy, 56, 44, (slick.x % 7) / 7, '#0d0c12', 0.88 * fade)
+        decals.blob(slick.x - 10 + ox, slick.y - 8 + oy, 24, 10, 0.4, '#8a6cff', 0.25 * fade)
+      })
     }
     if (!frame.shadows) {
       // No real shadows: a dark patch under each car and barrel instead.
@@ -905,9 +962,9 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
         if (!car.alive) continue
         const pose = frame.poseAt(car.seat)
         const model = modelOf(car.model)
-        decals.blob(pose.x, pose.y, model.length / 2 + 6, model.width / 2 + 6, pose.heading, '#000000', 0.4)
+        twins(world, pose.x, pose.y, (ox, oy) => decals.blob(pose.x + ox, pose.y + oy, model.length / 2 + 6, model.width / 2 + 6, pose.heading, '#000000', 0.4))
       }
-      for (const barrel of state.barrels) if (barrel.down === 0) decals.blob(barrel.x, barrel.y, 20, 20, 0, '#000000', 0.35)
+      for (const barrel of state.barrels) if (barrel.down === 0) twins(world, barrel.x, barrel.y, (ox, oy) => decals.blob(barrel.x + ox, barrel.y + oy, 20, 20, 0, '#000000', 0.35))
     }
     decals.end()
 
@@ -915,9 +972,11 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
     for (const p of effects.particles) {
       const age = p.max - p.life
       const share = p.life / p.max
-      if (p.kind === 'smoke') billboards.add(p.x, 12 + age * 46, p.y, p.size * 1.25, 0, p.colour, 0.4 * share)
-      else if (p.kind === 'fire') billboards.add(p.x, 13 + age * 34, p.y, p.size * 1.3, 1, p.colour, share)
-      else billboards.add(p.x, 10 + age * 150 - age * age * 520, p.y, p.size, 1, p.colour, share)
+      twins(world, p.x, p.y, (ox, oy) => {
+        if (p.kind === 'smoke') billboards.add(p.x + ox, 12 + age * 46, p.y + oy, p.size * 1.25, 0, p.colour, 0.4 * share)
+        else if (p.kind === 'fire') billboards.add(p.x + ox, 13 + age * 34, p.y + oy, p.size * 1.3, 1, p.colour, share)
+        else billboards.add(p.x + ox, 10 + age * 150 - age * age * 520, p.y + oy, p.size, 1, p.colour, share)
+      })
     }
     // A designed burst is a flat picture: stood up to face the camera, it is a blast seen from the side.
     for (const burst of effects.live) {
@@ -925,7 +984,7 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
       const lift = 12 + burst.scale * 7
       for (const shape of frameData.shapes) {
         const style = shape.kind === 'smoke' ? 0 : shape.kind === 'ring' ? 2 : shape.kind === 'shard' ? 3 : 1
-        billboards.add(burst.x, lift, burst.y, Math.max(0.5, shape.size) * burst.scale * (style === 3 ? 0.8 : 1), style, shape.color, shape.alpha, shape.x * burst.scale, -shape.y * burst.scale)
+        twins(world, burst.x, burst.y, (ox, oy) => billboards.add(burst.x + ox, lift, burst.y + oy, Math.max(0.5, shape.size) * burst.scale * (style === 3 ? 0.8 : 1), style, shape.color, shape.alpha, shape.x * burst.scale, -shape.y * burst.scale))
       }
     }
     billboards.end()
@@ -936,6 +995,37 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
    * it has still to pass, and the bright ring on its own next one. Every view
    * is drawn from the one scene, so this is set before each.
    */
+  /**
+   * A wraparound arena, for one view: everything that stands or moves in it
+   * is put where it is nearest the view's own car, across an edge if that is
+   * nearer, so what is just past the edge is seen there. Each view is drawn
+   * from the one scene, so this is done before each; moving a thing a whole
+   * arena over leaves it the same thing, so nothing has to be put back.
+   */
+  function nearFor(state: State, pose: Pose): void {
+    const world = state.world
+    if (!world.wrap) return
+    for (const child of things.children) {
+      if (child === ropes) continue
+      child.position.x = pose.x + gapX(world, child.position.x - pose.x)
+      child.position.z = pose.y + gapY(world, child.position.z - pose.y)
+    }
+    // A line is two ends in one buffer: both go where the crate at the end of it went.
+    for (let i = 0; i < ropeCount; i += 1) {
+      const at = i * 6
+      const ox = pose.x + gapX(world, ropeHome[at + 3]! - pose.x) - ropeHome[at + 3]!
+      const oy = pose.y + gapY(world, ropeHome[at + 5]! - pose.y) - ropeHome[at + 5]!
+      ropePoints[at] = ropeHome[at]! + ox
+      ropePoints[at + 2] = ropeHome[at + 2]! + oy
+      ropePoints[at + 3] = ropeHome[at + 3]! + ox
+      ropePoints[at + 5] = ropeHome[at + 5]! + oy
+    }
+    if (ropeCount > 0) ropeGeometry.getAttribute('position').needsUpdate = true
+  }
+
+  /** Each view's car as its camera follows it: never jumping a whole arena over, though the car comes on at the far edge. */
+  const followed = new Map<number, { x: number; y: number }>()
+
   function showFor(state: State, seat: number): void {
     for (const entry of laned) entry.thing.visible = entry.lane === seat
     if (!state.trial) return
@@ -944,7 +1034,7 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
     for (const car of state.cars) {
       const entry = cars.get(car.seat)
       if (!entry) continue
-      const near = own !== undefined && car.seat !== seat && Math.hypot(car.rig.x - own.rig.x, car.rig.y - own.rig.y) < GHOST_CLEAR
+      const near = own !== undefined && car.seat !== seat && Math.hypot(gapX(state.world, car.rig.x - own.rig.x), gapY(state.world, car.rig.y - own.rig.y)) < GHOST_CLEAR
       entry.rig.group.visible = car.alive && !near
     }
     const done = state.cars[seat]?.gate ?? 0
@@ -967,21 +1057,27 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
     let pose: Pose = frame.poseAt(view.seat)
     // A wrecked car's view stays on the wreck until it is back.
     if (!car.alive) pose = { ...follow.last, x: pose.x, y: pose.y }
-    follow.follow(pose, dt)
+    // In a wraparound arena the camera follows the car straight on over the edge, and is then put back beside it.
+    const world = state.world
+    const last = followed.get(view.seat)
+    const fed = world.wrap && last ? { ...pose, x: last.x + gapX(world, pose.x - last.x), y: last.y + gapY(world, pose.y - last.y) } : pose
+    followed.set(view.seat, { x: fed.x, y: fed.y })
+    const overX = fed.x - pose.x
+    const overY = fed.y - pose.y
+    follow.follow(fed, dt)
     const look = frame.lookOf(view.seat)
     // A tall, narrow view (half a split screen) needs a wider lens to see as much to each side.
     const widen = view.w / Math.max(1, view.h) < 1.1 ? 10 : 0
     // The camera goes up with the car, off a ramp.
     const lift = car.alive ? (cars.get(view.seat)?.lift ?? 0) : 0
-    const raised = (shot: ReturnType<FollowCamera['shot']>): ReturnType<FollowCamera['shot']> => ({ ...shot, h: shot.h + lift, th: shot.th + lift })
+    const raised = (shot: ReturnType<FollowCamera['shot']>): ReturnType<FollowCamera['shot']> => ({ ...shot, x: shot.x - overX, y: shot.y - overY, tx: shot.tx - overX, ty: shot.ty - overY, h: shot.h + lift, th: shot.th + lift })
     if (frame.view === 'cockpit') {
       const eye = cars.get(view.seat)?.rig.eye ?? { x: 0, h: 22 }
       stage.aimAt(camera, raised(follow.shot('cockpit', { eye })), Math.max(48, Math.min(96, (76 + widen) / Math.sqrt(look))))
     } else {
       const distance = CHASE_DISTANCE / Math.max(0.3, frame.zoom * look)
       // What stands in the camera's way is what stands higher than the car does: from up on a rock, the rock is the floor.
-      const terrain = terrainOf(state.world)
-      const heightAt = lift > 0 ? (x: number, y: number): number => Math.max(0, terrain.heightAt(x, y) - lift) : terrain.heightAt
+      const heightAt = (x: number, y: number): number => Math.max(0, heightOn(world, x, y) - lift)
       stage.aimAt(camera, raised(follow.shot('chase', { distance, heightAt })), 60 + widen + (car.alive && (car.nitroTicks > 0 || car.zipTicks > 0) ? 6 : 0))
     }
   }
@@ -994,6 +1090,7 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
     reset() {
       // The arena itself is built by the first frame that draws it: most matches (the ones behind the menu) never are.
       follows.clear()
+      followed.clear()
       stage.darken()
     },
 
@@ -1038,6 +1135,7 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
         shadows: frame.shadows,
         before(rect) {
           showFor(state, views[rects.indexOf(rect)]!.seat)
+          nearFor(state, frame.poseAt(views[rects.indexOf(rect)]!.seat))
           if (frame.view !== 'cockpit') return
           // From the driver's seat, the glass and the cage round it are not in the way.
           const own = cars.get(views[rects.indexOf(rect)]!.seat)
@@ -1056,7 +1154,15 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
           own.rig.ring.visible = Boolean(state.cars[seat]?.paint && PAINTS[state.cars[seat]!.paint]?.colours)
         },
       })
-      return projectors.map((projector, index) => ({ ...projector, view: views[index]! }))
+      const world = state.world
+      return projectors.map((projector, index) => ({
+        ...projector,
+        view: views[index]!,
+        gapX: (d: number) => gapX(world, d),
+        gapY: (d: number) => gapY(world, d),
+        // What is across an edge of a wraparound arena is shown where the camera sees it: on its own side.
+        toScreen: (x: number, y: number, h: number) => projector.toScreen(projector.x + gapX(world, x - projector.x), projector.y + gapY(world, y - projector.y), h),
+      }))
     },
 
     dispose() {

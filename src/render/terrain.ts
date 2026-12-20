@@ -68,9 +68,11 @@ export type GroundPainter = (ctx: CanvasRenderingContext2D, x: number, y: number
  * game's camera: the editor's preview. It reads `world.cells` as it paints,
  * so a caller that changes cells in place repaints what changed and no more.
  */
-export function createGroundPainter(world: Pick<ArenaWorld, 'cols' | 'rows' | 'cells'>): GroundPainter {
+export function createGroundPainter(world: Pick<ArenaWorld, 'cols' | 'rows' | 'cells'> & { wrap?: boolean }): GroundPainter {
 
   const codeAt = (col: number, row: number): number => {
+    // Past the edge of a wraparound arena is its far side, so shadows and soft edges cross the seam.
+    if (world.wrap) return world.cells[(((row % world.rows) + world.rows) % world.rows) * world.cols + (((col % world.cols) + world.cols) % world.cols)]!
     if (col < 0 || row < 0 || col >= world.cols || row >= world.rows) return CODE['#']!
     return world.cells[row * world.cols + col]!
   }

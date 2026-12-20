@@ -6,7 +6,7 @@
 // the computer is an ordinary match with one seat's keys pressed by this.
 // It only ever plays on one machine, so it may keep its own memory.
 
-import { PIT, TILE, spotAim, tileAt, type ArenaWorld } from './sim/arena.js'
+import { PIT, TILE, gapX, gapY, spotAim, tileAt, wrapX, wrapY, type ArenaWorld } from './sim/arena.js'
 import { pack, type Input } from './sim/input.js'
 import { distanceField, routeMap, waypoint } from './route.js'
 import { BARREL_RADIUS, CAR_SPEC, PAD_RADIUS, maxHp, nearestFoe, objectiveFor, tuneOf, type Barrel, type Car, type State } from './sim/sim.js'
@@ -67,7 +67,7 @@ function clearance(world: ArenaWorld, barrels: readonly Barrel[], car: Car, angl
     const y = car.rig.y + s * d
     if (blocked(world, x, y)) return d
     // A barrel is rock you can blow up on: give it room.
-    for (const barrel of barrels) if (barrel.down === 0 && Math.hypot(barrel.x - x, barrel.y - y) < BARREL_RADIUS + 26) return d
+    for (const barrel of barrels) if (barrel.down === 0 && Math.hypot(gapX(world, barrel.x - x), gapY(world, barrel.y - y)) < BARREL_RADIUS + 26) return d
   }
   return reach
 }
@@ -81,8 +81,8 @@ function rampAhead(world: ArenaWorld, car: Car, reach: number): boolean {
   const c = Math.cos(car.rig.heading)
   const s = Math.sin(car.rig.heading)
   for (const ramp of world.ramps) {
-    const dx = ramp.x - car.rig.x
-    const dy = ramp.y - car.rig.y
+    const dx = gapX(world, ramp.x - car.rig.x)
+    const dy = gapY(world, ramp.y - car.rig.y)
     const along = dx * c + dy * s
     const across = -dx * s + dy * c
     if (along < -40 || along > reach || Math.abs(across) > 46) continue
@@ -106,12 +106,16 @@ export function createBot(seat: number, skill = 1): Bot {
     input(state) {
       const me = state.cars[seat]
       // The car to fight: the nearest on another side, of however many there are. Nobody, in a time trial.
-      const foe = state.mode === 'trial' ? undefined : nearestFoe(state, seat)
+      const found = state.mode === 'trial' ? undefined : nearestFoe(state, seat)
       if (!me || !me.alive || state.countdown > 0 || state.over) return 0
       // In the air there is nothing to steer with: keep the foot down for the landing.
       if (me.rig.z > 0) return pack({ left: false, right: false, gas: true, brake: false, fire: false, special: false, handbrake: false })
       const { world, rules } = state
       const rig = me.rig
+      // In a wraparound arena everything is where it is nearest this car: past an edge, if that is the short way.
+      // The rest of this then reads as it does in a walled one: aim at it, drive at it, look along the line to it.
+      const beside = (p: { x: number; y: number }): { x: number; y: number } => (world.wrap ? { x: rig.x + gapX(world, p.x - rig.x), y: rig.y + gapY(world, p.y - rig.y) } : p)
+      const foe: Car | undefined = found && world.wrap ? { ...found, rig: { ...found.rig, ...beside(found.rig) } } : found
       const speed = Math.hypot(rig.vx, rig.vy)
       // Its own gun's bullets: a cannon shell is slower to arrive, so it leads more.
       const bulletSpeed = rules.gunSpeed * GUN_STYLES[modelOf(me.model).gun].speed
@@ -123,10 +127,11 @@ export function createBot(seat: number, skill = 1): Bot {
         let bestD = within
         for (const pickup of state.pickups) {
           if (!kinds.includes(pickup.kind)) continue
-          const d = Math.hypot(pickup.x - rig.x, pickup.y - rig.y)
+          const at = beside(pickup)
+          const d = Math.hypot(at.x - rig.x, at.y - rig.y)
           if (d < bestD) {
             bestD = d
-            best = pickup
+            best = at
           }
         }
         return best
@@ -138,7 +143,8 @@ export function createBot(seat: number, skill = 1): Bot {
       const foeD = foe && foe.alive ? Math.hypot(foe.rig.x - rig.x, foe.rig.y - rig.y) : Infinity
       // The mode's goal, unless the other car is close enough to fight
       // first. A car on its way home with a load keeps going.
-      const objective = objectiveFor(state, seat)
+      const aimed = objectiveFor(state, seat)
+      const objective = aimed && world.wrap ? { ...aimed, ...beside(aimed) } : aimed
       let parking = false
       // Coming in to park: the speed it wants falls with the distance left.
       let easeTo = Infinity
@@ -166,9 +172,12 @@ export function createBot(seat: number, skill = 1): Bot {
       let want = Math.atan2(goal.y - rig.y, goal.x - rig.x)
       // Round the rock, not into it: steer at a point a few tiles along the route.
       const map = routeMap(world)
-      const key = Math.floor(goal.y / TILE) * map.cols + Math.floor(goal.x / TILE)
+      // The goal may be past an edge: its tile is where that comes round to.
+      const goalCol = Math.floor(wrapX(world, goal.x) / TILE)
+      const goalRow = Math.floor(wrapY(world, goal.y) / TILE)
+      const key = goalRow * map.cols + goalCol
       if (key !== fieldKey && state.tick - fieldTick >= 12) {
-        field = distanceField(map, Math.floor(goal.x / TILE), Math.floor(goal.y / TILE))
+        field = distanceField(map, goalCol, goalRow)
         fieldKey = key
         fieldTick = state.tick
       }
@@ -207,7 +216,8 @@ export function createBot(seat: number, skill = 1): Bot {
       let special = false
       const tolerance = (me.mod === 'spread' ? 0.3 : 0.12) * skill + 0.02
       // Shoot where a target will be, and only with a clear line to it.
-      const shootAt = (x: number, y: number, vx: number, vy: number, range: number): boolean => {
+      const shootAt = (px: number, py: number, vx: number, vy: number, range: number): boolean => {
+        const { x, y } = beside({ x: px, y: py })
         if (Math.hypot(x - rig.x, y - rig.y) > range) return false
         const at = leadPoint(me, x, y, vx, vy, bulletSpeed)
         if (!lineClear(world, rig.x, rig.y, at.x, at.y)) return false
@@ -232,8 +242,8 @@ export function createBot(seat: number, skill = 1): Bot {
         if (!fire && me.mod !== 'flame') {
           for (const barrel of state.barrels) {
             if (barrel.down > 0 || barrel.fuse > 0) continue
-            if (Math.hypot(barrel.x - foe.rig.x, barrel.y - foe.rig.y) > rules.barrelRadius * 0.6) continue
-            if (Math.hypot(barrel.x - rig.x, barrel.y - rig.y) < rules.barrelRadius + 80) continue
+            if (Math.hypot(gapX(world, barrel.x - foe.rig.x), gapY(world, barrel.y - foe.rig.y)) > rules.barrelRadius * 0.6) continue
+            if (Math.hypot(gapX(world, barrel.x - rig.x), gapY(world, barrel.y - rig.y)) < rules.barrelRadius + 80) continue
             if (shootAt(barrel.x, barrel.y, 0, 0, 1000)) fire = true
           }
         }
