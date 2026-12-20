@@ -855,7 +855,7 @@ function drawPointerAt(ctx: CanvasRenderingContext2D, state: State, foe: Car, vi
   ctx.fillText(`${metres} m`, px - Math.cos(angle) * 26, py - Math.sin(angle) * 26 + 4)
 }
 
-const GOAL_WORDS: Record<Objective['what'], string> = { gas: 'GAS', token: 'TOKEN', crate: 'CRATE', home: 'HOME', flag: 'FLAG', pad: 'PAD', car: '' }
+const GOAL_WORDS: Record<Objective['what'], string> = { gas: 'GAS', token: 'TOKEN', crate: 'CRATE', home: 'HOME', flag: 'FLAG', pad: 'PAD', car: '', gate: 'GATE' }
 
 /**
  * Where this view's car should be going in the mode: a bobbing marker over

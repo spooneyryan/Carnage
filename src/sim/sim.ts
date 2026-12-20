@@ -16,6 +16,12 @@
 // is this game's, and is here, and so is each way to win (`modes.ts` names
 // them): tokens to collect, crates on tow lines, flags, and control pads.
 //
+// The rig also flies: a ramp (a patch of the track, see arena.ts) turns
+// speed into lift, and `rig.z` is how high a car is. What this game adds is
+// what height means here: a car high enough passes over rock, one that
+// comes down on rock skids across the top of it, and nothing on the ground
+// touches a car in the air.
+//
 // What happens is reported as events (`drainEvents`), which the renderer
 // turns into sound and fire. A rollback replays ticks, so nothing in here
 // makes a noise itself.
@@ -34,7 +40,7 @@ import {
   type RacingTune,
 } from '@ccllc/arcade/racing'
 import { FINGERPRINT_SEED, mixFloat, mixInt, nextInt, nextRandom, type RandomState } from '@ccllc/coop/determinism'
-import { PIT, TILE, buildArena, discClear, solidAt, tileAt, type ArenaDoc, type ArenaWorld } from './arena.js'
+import { GATE_RADIUS, PIT, TILE, WALL_CLEAR, WALL_TOP, ZIPPER_RADIUS, buildArena, discClear, solidAt, spotAim, tileAt, type ArenaDoc, type ArenaWorld, type Spot } from './arena.js'
 import { BRAKE, FIRE, GAS, HANDBRAKE, LEFT, RIGHT, SPECIAL, NAME_LENGTH, held, nameCodeOf, nameCodeOk, type Input } from './input.js'
 import { CAR_MODELS, GUN_STYLES, PAINT_COUNT, armourFactor, gunFactor, handlingFactor, modelOf, normalizeModel, normalizePaint, speedFactor, tankFactor, type CarModel } from './cars.js'
 import { modeInfo, normalizeMode, type GameMode } from './modes.js'
@@ -46,6 +52,28 @@ const DT = 1 / TPS
 export const SEATS = 2
 export const MIN_CARS = 2
 export const MAX_CARS = 6
+/** The countdown before anyone may move, in ticks: a time trial's clock starts when it ends. */
+export const START_TICKS = 3 * TPS
+
+/** A car this high is over everything on the ground: bullets, pickups, crates, barrels, and a car still on it. */
+export const AIR_OVER = 22
+/**
+ * The share of the rig's own lift a ramp here gives, and the most lift any
+ * launch has. The rig turns half a car's speed along the ramp into lift;
+ * with this, and the gravity in `createMatch`, a wall a few tiles past a
+ * ramp is cleared from about 580 px/s, and no flight lasts a second.
+ */
+const RAMP_LIFT = 1.4
+const LIFT_MAX = 600
+/** A car skidding over the top of a wall never goes slower than this, so none is left up there. */
+const TOP_CRAWL = 110
+/** What a zipper does to the engine while its kick lasts, and for how long. */
+const ZIP_PACE = 1.3
+const ZIP_TICKS = Math.round(1.3 * TPS)
+/** Ticks before the same car can be thrown again: one pad, one kick. */
+const ZIP_GUARD = Math.round(0.4 * TPS)
+/** What meeting a zipper off the gas is worth, on the kick and on how long it lasts. */
+export const ZIP_COAST = 1.6
 
 /**
  * The modes played as two sides. With more than two cars the even seats
@@ -178,6 +206,13 @@ export interface Car {
   towing: number
   /** Damage taken since this car took the flag it carries (flag). */
   carryDamage: number
+  /** Ticks left of a zipper's kick, and ticks before the next one can take. */
+  zipTicks: number
+  zipGuard: number
+  /** Gates passed (trial): the next to drive through is `state.trial.gates[gate]`. */
+  gate: number
+  /** The tick this car finished its trial, or -1 while it is still driving. */
+  finish: number
 }
 
 /** A crate (haul): loose on the ground, or on a car's tow line, `link` places along it. */
@@ -196,6 +231,8 @@ export interface Crate {
   /** The seat that just lost it, which cannot hitch it again for a moment. */
   guardSeat: number
   guardTicks: number
+  /** The one seat it is there for (trial), or -1 for anyone. */
+  lane: number
 }
 
 /** One side's flag (flag): at its base, carried by the other car, or dropped. */
@@ -294,6 +331,8 @@ export interface Pickup {
   /** Index of the spot it sits on in its list, or -1 for open ground. */
   spot: number
   shrine: boolean
+  /** The one seat it is there for (trial), or -1 for anyone. */
+  lane: number
 }
 
 export type GameEvent =
@@ -328,6 +367,16 @@ export type GameEvent =
   | { type: 'delivered'; seat: number; x: number; y: number }
   | { type: 'flag'; seat: number; flag: number; action: 'taken' | 'dropped' | 'returned' | 'captured'; x: number; y: number }
   | { type: 'pad'; seat: number; pad: number; action: 'grey' | 'taken'; x: number; y: number }
+  /** A zipper threw a car; `strong` when it met it off the gas. */
+  | { type: 'zip'; seat: number; x: number; y: number; strong: boolean }
+  /** A ramp launched a car, at `lift` px/s upward. */
+  | { type: 'jump'; seat: number; x: number; y: number; lift: number }
+  /** A car came down, at `speed` px/s. */
+  | { type: 'land'; seat: number; x: number; y: number; speed: number }
+  /** A car went through its next gate (trial): the `gate`th of `of`. */
+  | { type: 'gate'; seat: number; gate: number; of: number; x: number; y: number }
+  /** A car finished its trial, `ticks` after the start. */
+  | { type: 'finished'; seat: number; ticks: number }
 
 export interface Dynamic extends RandomState {
   tick: number
@@ -370,13 +419,22 @@ export interface State extends Dynamic {
   tunes: RacingTune[]
   feel: RacingFeel
   events: GameEvent[]
+  /** What a time trial on this arena asks of each car; null in every other mode. */
+  trial: TrialPlan | null
+}
+
+/** A time trial's course: the gates in order, and the crates and tokens every car gets a set of. */
+export interface TrialPlan {
+  gates: Spot[]
+  crates: Spot[]
+  tokens: Spot[]
 }
 
 export interface MatchSetupLike {
   arena: ArenaDoc | unknown
   mode?: GameMode | unknown
   rules: Rules | unknown
-  /** How many cars, MIN_CARS to MAX_CARS; two when left out. */
+  /** How many cars, MIN_CARS to MAX_CARS (one will do for a time trial); two when left out. */
   cars?: number | unknown
   /** Each seat's model (see CAR_MODELS); the Buggy for any left out. */
   models?: unknown
@@ -384,10 +442,32 @@ export interface MatchSetupLike {
   paints?: unknown
 }
 
-/** Clamp anything to a car count. */
-export function normalizeCars(value: unknown): number {
+/** Clamp anything to a car count. A time trial can be driven alone; everything else takes two. */
+export function normalizeCars(value: unknown, mode?: GameMode | unknown): number {
   const n = typeof value === 'number' && Number.isFinite(value) ? Math.round(value) : MIN_CARS
-  return Math.min(MAX_CARS, Math.max(MIN_CARS, n))
+  return Math.min(MAX_CARS, Math.max(mode === 'trial' ? 1 : MIN_CARS, n))
+}
+
+/**
+ * What a time trial on an arena is. Its gates, in the order they were laid;
+ * its crates, to be towed to the red base; its tokens, to be driven over.
+ * An arena with none of the three still has a trial: two crates from where
+ * a hauling match would put them.
+ */
+export function trialPlan(world: ArenaWorld): TrialPlan {
+  const gates = world.gates
+  let crates = world.doc.spots.filter((spot) => spot.kind === 'crate')
+  const tokens = world.doc.spots.filter((spot) => spot.kind === 'token').slice(0, 24)
+  if (gates.length === 0 && crates.length === 0 && tokens.length === 0) crates = world.crates.slice(0, 2)
+  return { gates, crates: crates.slice(0, 5), tokens }
+}
+
+/** How many things a trial asks of a car: gates, crates and tokens together. */
+export const trialNeeds = (plan: TrialPlan): number => plan.gates.length + plan.crates.length + plan.tokens.length
+
+/** A car's time in a trial so far, or its finishing time, in ticks from the start. */
+export function trialTicks(state: State, car: Car): number {
+  return Math.max(0, (car.finish >= 0 ? car.finish : state.tick) - START_TICKS)
 }
 
 /**
@@ -464,9 +544,10 @@ export function createMatch(seed: number, setup: MatchSetupLike, world?: ArenaWo
   const arena = world ?? buildArena(setup.arena)
   // The hard ceiling on any car's speed, nitro and all: 1800 up to a top speed of 2×, rising with it past that.
   const maxSpeed = Math.max(1800, 900 * rules.carSpeed)
-  const feel = normalizeRacingFeel({ preset: 'stadium', maxSpeed, maxYaw: 12, wallBounce: 0.35, wallFriction: 0.25, carBounce: 0.4, spinTicks: 60 })
+  const feel = normalizeRacingFeel({ preset: 'stadium', maxSpeed, maxYaw: 12, wallBounce: 0.35, wallFriction: 0.25, carBounce: 0.4, spinTicks: 60, gravity: 1400 })
   const mode = normalizeMode(setup.mode)
-  const carCount = normalizeCars(setup.cars)
+  const trial = mode === 'trial'
+  const carCount = normalizeCars(setup.cars, mode)
   const setupModels = Array.isArray(setup.models) ? setup.models : []
   const setupPaints = Array.isArray(setup.paints) ? setup.paints : []
   const state: State = {
@@ -477,10 +558,11 @@ export function createMatch(seed: number, setup: MatchSetupLike, world?: ArenaWo
     tunes: CAR_MODELS.map((model) => carTune(rules, model)),
     feel,
     events: [],
+    trial: trial ? trialPlan(arena) : null,
     tick: 0,
     rngState: seed | 0,
-    countdown: 3 * TPS,
-    clock: rules.timeLimit > 0 ? Math.round(rules.timeLimit * 60 * TPS) : -1,
+    countdown: START_TICKS,
+    clock: trial ? Math.round(rules.trialLimit * TPS) : rules.timeLimit > 0 ? Math.round(rules.timeLimit * 60 * TPS) : -1,
     overtime: false,
     over: false,
     winner: -1,
@@ -500,11 +582,13 @@ export function createMatch(seed: number, setup: MatchSetupLike, world?: ArenaWo
     crates: [],
     flags: [],
     pads: [],
-    barrels: arena.barrels.map((spot) => ({ x: spot.x, y: spot.y, hp: rules.barrelHp, fuse: 0, owner: -1, down: 0 })),
+    // A trial has no barrels: one car setting one off would change the course for the rest.
+    barrels: trial ? [] : arena.barrels.map((spot) => ({ x: spot.x, y: spot.y, hp: rules.barrelHp, fuse: 0, owner: -1, down: 0 })),
   }
   for (let seat = 0; seat < carCount; seat += 1) {
-    const spawn = arena.spawns[seat % arena.spawns.length]!
-    const place = startPlace(state, spawn, seat)
+    // A trial starts every car on the same spot: they pass through each other.
+    const spawn = trial ? arena.spawns[0]! : arena.spawns[seat % arena.spawns.length]!
+    const place = trial ? spawn : startPlace(state, spawn, seat)
     state.cars.push({
       seat,
       model: 0,
@@ -538,8 +622,27 @@ export function createMatch(seed: number, setup: MatchSetupLike, world?: ArenaWo
       burning: 0,
       burnBy: -1,
       stalled: 0,
+      zipTicks: 0,
+      zipGuard: 0,
+      gate: 0,
+      finish: -1,
     })
     takeModel(state, state.cars[seat]!, setupModels[seat] ?? 0)
+  }
+  if (state.trial) {
+    // Every car's own set of crates and tokens, on the same spots: the same course for each.
+    for (let seat = 0; seat < carCount; seat += 1) {
+      for (const spot of state.trial.crates) {
+        state.crates.push({ id: state.nextId, x: spot.x, y: spot.y, vx: 0, vy: 0, carrier: -1, link: 0, hold: rules.crateHold, guardSeat: -1, guardTicks: 0, lane: seat })
+        state.nextId += 1
+      }
+      state.trial.tokens.forEach((spot, index) => {
+        state.pickups.push({ id: state.nextId, kind: 'token', x: spot.x, y: spot.y, spot: index, shrine: false, lane: seat })
+        state.nextId += 1
+      })
+    }
+    state.events.push({ type: 'count', n: 3 })
+    return state
   }
   if (mode === 'flag') {
     for (let seat = 0; seat < SEATS; seat += 1) {
@@ -605,8 +708,10 @@ export function step(state: State, inputs: readonly Input[]): void {
     return
   }
 
+  const trial = state.mode === 'trial'
   for (const car of state.cars) driveCar(state, car, inputs[car.seat] ?? 0)
-  collideCars(state)
+  // In a trial the cars are ghosts to each other, and nothing new turns up.
+  if (!trial) collideCars(state)
   moveBullets(state)
   moveMissiles(state)
   tickBombs(state)
@@ -614,10 +719,11 @@ export function step(state: State, inputs: readonly Input[]): void {
   tickSlicks(state)
   if (state.barrels.length > 0) tickBarrels(state)
   collectPickups(state)
-  spawnPickups(state)
-  if (state.mode === 'haul') runCrates(state)
+  if (!trial) spawnPickups(state)
+  if (state.mode === 'haul' || trial) runCrates(state)
   else if (state.mode === 'flag') runFlags(state)
   else if (state.mode === 'bases') runPads(state)
+  if (trial) runTrial(state)
   settleDeaths(state)
   runClock(state)
 }
@@ -665,18 +771,30 @@ function driveCar(state: State, car: Car, input: Input): void {
   // A missed beat is a stalling engine dragging the car back: a jerk, not a coast.
   if (onFumes && gas && !firing && forward > 30) CONTROL.brake = Math.max(CONTROL.brake, FUMES_DRAG)
   CONTROL.handbrake = held(input, HANDBRAKE)
-  CONTROL.pace = (car.nitroTicks > 0 ? rules.nitroBoost : 1) * loadPace(state, car) * (onFumes ? FUMES_PACE : 1)
+  CONTROL.pace = Math.max(car.nitroTicks > 0 ? rules.nitroBoost : 1, car.zipTicks > 0 ? ZIP_PACE : 1) * loadPace(state, car) * (onFumes ? FUMES_PACE : 1)
   if (car.nitroTicks > 0) car.nitroTicks -= 1
+  if (car.zipTicks > 0) car.zipTicks -= 1
+  if (car.zipGuard > 0) car.zipGuard -= 1
   // An EMP kills the engine outright for a moment: no drive, no nitro.
   if (car.stalled > 0) {
     car.stalled -= 1
     CONTROL.throttle = 0
     CONTROL.pace = loadPace(state, car)
   }
+  // Its trial driven, a car is nobody's any more: it rolls to a stop.
+  if (car.finish >= 0) {
+    CONTROL.steer = 0
+    CONTROL.throttle = 0
+    CONTROL.brake = forward > 5 ? 1 : 0
+    CONTROL.handbrake = false
+  }
   car.throttle = CONTROL.throttle
 
   const working = CONTROL.throttle > 0 || (CONTROL.brake > 0 && forward <= 5)
-  if (car.fuel > 0) {
+  // A trial is too short to run dry in: the tank stays as it was filled.
+  if (state.mode === 'trial') {
+    // Nothing burns.
+  } else if (car.fuel > 0) {
     const before = car.fuel
     // A bigger tank: the same burn is a smaller share of it.
     car.fuel -= (rules.idleBurn + (working ? rules.throttleBurn : 0)) / TPS / tank
@@ -697,21 +815,38 @@ function driveCar(state: State, car: Car, input: Input): void {
   const substeps = feel.substeps
   const h = DT / substeps
   let wall = 0
+  let lift = 0
+  let landed = 0
   for (let k = 0; k < substeps; k += 1) {
     const report = stepRacingCar(rig, tune, world.track, feel, CONTROL, h)
     if (report.wall > wall) wall = report.wall
-    const hit = collideSolids(rig, tune, world, feel)
-    if (hit > wall) wall = hit
-    if (state.barrels.length > 0) {
+    if (report.launched > 0) {
+      // The rig's own ramp is a gentle one; this game's throw harder.
+      rig.vz = Math.min(LIFT_MAX, report.launched * RAMP_LIFT)
+      rig.z = rig.vz * h
+      lift = rig.vz
+    }
+    if (report.landed > landed) landed = report.landed
+    if (rig.z > 0) rideWalls(rig, world)
+    // A car high enough is over the rock; one lower flies into it as it would drive into it.
+    if (rig.z < WALL_CLEAR) {
+      const hit = collideSolids(rig, tune, world, feel)
+      if (hit > wall) wall = hit
+    }
+    if (state.barrels.length > 0 && rig.z <= AIR_OVER) {
       const bump = collideBarrels(state, car, tune)
       if (bump > wall) wall = bump
     }
   }
   if (wall > 260) state.events.push({ type: 'wall', seat: car.seat, x: rig.x, y: rig.y, speed: wall })
+  if (lift > 0) state.events.push({ type: 'jump', seat: car.seat, x: rig.x, y: rig.y, lift })
+  if (landed > 0) state.events.push({ type: 'land', seat: car.seat, x: rig.x, y: rig.y, speed: landed })
+  // Everything from here on happens on the ground.
+  const flying = rig.z > 0
 
   // Oil, the spilled kind and the dropped kind, spins a car that meets it at speed.
   const speed = hypot(rig.vx, rig.vy)
-  if (car.spinGuard === 0 && speed > 220) {
+  if (!flying && car.spinGuard === 0 && speed > 220) {
     let oiled = false
     for (let wheel = 0; wheel < 4 && !oiled; wheel += 1) if (rig.ground[wheel] === RACING_OIL) oiled = true
     for (const slick of state.slicks) {
@@ -729,17 +864,67 @@ function driveCar(state: State, car: Car, input: Input): void {
     }
   }
 
-  // A pit swallows a car whose middle goes over it.
+  // A pit swallows a car whose middle goes over it, unless it is flying over.
   const under = tileAt(world, rig.x, rig.y)
-  if (under >= 0 && world.cells[under] === PIT) {
+  if (!flying && under >= 0 && world.cells[under] === PIT) {
     wreck(state, car, 'pit')
     return
   }
 
+  if (!flying && car.zipGuard === 0 && world.zippers.length > 0) meetZippers(state, car, gas)
+
+  // A trial is driven, not fought.
+  if (state.mode === 'trial') return
   if (held(input, FIRE) && car.gunCooldown === 0) fireGun(state, car)
   const special = held(input, SPECIAL)
   if (special && !car.specialWas) useSpecial(state, car)
   car.specialWas = special
+}
+
+/**
+ * A zipper throws a car that drives onto it along its chevrons, and gives
+ * the engine more to work with for a moment after. A driver who has lifted
+ * off the gas as the car meets it gets more of both: the pad is worth the
+ * most to whoever dares coast into it.
+ */
+function meetZippers(state: State, car: Car, gas: boolean): void {
+  const rig = car.rig
+  for (const zipper of state.world.zippers) {
+    const dx = rig.x - zipper.x
+    const dy = rig.y - zipper.y
+    if (dx * dx + dy * dy >= ZIPPER_RADIUS * ZIPPER_RADIUS) continue
+    const strong = !gas
+    const worth = strong ? ZIP_COAST : 1
+    const aim = spotAim(zipper)
+    rig.vx += aim.x * state.rules.zipperKick * worth
+    rig.vy += aim.y * state.rules.zipperKick * worth
+    car.zipTicks = Math.round(ZIP_TICKS * worth)
+    car.zipGuard = ZIP_GUARD
+    state.events.push({ type: 'zip', seat: car.seat, x: zipper.x, y: zipper.y, strong })
+    return
+  }
+}
+
+/**
+ * A car in the air that comes down over rock does not fall into it: it
+ * skids across the top, as fast as it was going, until it runs off the far
+ * side and drops. Only a car already high enough gets up there; a lower one
+ * meets the wall's face (`collideSolids`).
+ */
+function rideWalls(rig: RacingCarState, world: ArenaWorld): void {
+  if (rig.z >= WALL_TOP || rig.z < WALL_CLEAR || rig.vz > 0) return
+  if (!solidAt(world, rig.x, rig.y)) return
+  rig.z = WALL_TOP
+  rig.vz = 0
+  const speed = hypot(rig.vx, rig.vy)
+  if (speed >= TOP_CRAWL) return
+  if (speed > 1) {
+    rig.vx *= TOP_CRAWL / speed
+    rig.vy *= TOP_CRAWL / speed
+  } else {
+    rig.vx = cos(rig.heading) * TOP_CRAWL
+    rig.vy = sin(rig.heading) * TOP_CRAWL
+  }
 }
 
 // -- walls of rock ---------------------------------------------------------------
@@ -855,6 +1040,8 @@ function collideCars(state: State): void {
 
 function collidePair(state: State, a: Car, b: Car): void {
   if (!a.alive || !b.alive) return
+  // One flying over the other.
+  if (a.rig.z - b.rig.z > AIR_OVER || b.rig.z - a.rig.z > AIR_OVER) return
   const { feel, rules } = state
   const ta = tuneOf(state, a)
   const tb = tuneOf(state, b)
@@ -1087,6 +1274,8 @@ function useSpecial(state: State, car: Car): void {
 function inCar(state: State, car: Car, x: number, y: number, pad: number): boolean {
   const tune = tuneOf(state, car)
   const rig = car.rig
+  // Everything this is asked about is on the ground: a car in the air is over it.
+  if (rig.z > AIR_OVER) return false
   const c = cos(rig.heading)
   const s = sin(rig.heading)
   const dx = x - rig.x
@@ -1432,7 +1621,7 @@ function placeFor(state: State, spots: readonly { x: number; y: number }[], wild
 }
 
 function addPickup(state: State, kind: PickupKind, x: number, y: number, spot: number, shrine: boolean): void {
-  state.pickups.push({ id: state.nextId, kind, x, y, spot, shrine })
+  state.pickups.push({ id: state.nextId, kind, x, y, spot, shrine, lane: -1 })
   state.nextId += 1
   state.events.push({ type: 'spawned', kind, x, y })
 }
@@ -1511,7 +1700,7 @@ function collectPickups(state: State): void {
     const pickup = list[i]!
     let taker: Car | null = null
     for (const car of state.cars) {
-      if (!car.alive) continue
+      if (!car.alive || (pickup.lane >= 0 && pickup.lane !== car.seat)) continue
       if (inCar(state, car, pickup.x, pickup.y, PICKUP_REACH - tuneOf(state, car).radius)) {
         taker = car
         break
@@ -1615,7 +1804,7 @@ export const PARK_SPEED = 170
 
 /** What a car's load leaves of its speed: each crate on the line, or the flag. */
 function loadPace(state: State, car: Car): number {
-  if (state.mode === 'haul') {
+  if (state.mode === 'haul' || state.mode === 'trial') {
     let pace = 1
     for (let i = 0; i < car.towing; i += 1) pace *= state.rules.towSlow
     return pace
@@ -1654,7 +1843,7 @@ function spillTokens(state: State, car: Car): void {
 function spawnCrate(state: State): void {
   const place = placeFor(state, state.world.crates, nextInt(state, 10) < 2)
   if (!place) return
-  state.crates.push({ id: state.nextId, x: place.x, y: place.y, vx: 0, vy: 0, carrier: -1, link: 0, hold: state.rules.crateHold, guardSeat: -1, guardTicks: 0 })
+  state.crates.push({ id: state.nextId, x: place.x, y: place.y, vx: 0, vy: 0, carrier: -1, link: 0, hold: state.rules.crateHold, guardSeat: -1, guardTicks: 0, lane: -1 })
   state.nextId += 1
 }
 
@@ -1779,6 +1968,7 @@ function runCrates(state: State): void {
     if (crate.carrier >= 0) continue
     for (const car of state.cars) {
       if (!car.alive || car.towing >= rules.maxTow || crate.guardSeat === car.seat) continue
+      if ((crate.lane >= 0 && crate.lane !== car.seat) || car.rig.z > AIR_OVER) continue
       const dx = crate.x - car.rig.x
       const dy = crate.y - car.rig.y
       if (dx * dx + dy * dy >= CRATE_GRAB * CRATE_GRAB) continue
@@ -1803,7 +1993,8 @@ function runCrates(state: State): void {
   // A towed crate inside its car's base is delivered; the line closes up behind it.
   for (let i = 0; i < state.crates.length; ) {
     const crate = state.crates[i]!
-    const base = crate.carrier >= 0 ? world.bases[teamOf(state, crate.carrier)] : undefined
+    // In a trial every car hauls to the one base, the red one: the same course for each.
+    const base = crate.carrier >= 0 ? world.bases[state.trial ? 0 : teamOf(state, crate.carrier)] : undefined
     if (!base || hypot(crate.x - base.x, crate.y - base.y) >= BASE_RADIUS) {
       i += 1
       continue
@@ -1962,7 +2153,7 @@ export interface Objective {
   y: number
   /** Stop there, rather than drive through. */
   park: boolean
-  what: 'gas' | 'token' | 'crate' | 'home' | 'flag' | 'pad' | 'car'
+  what: 'gas' | 'token' | 'crate' | 'home' | 'flag' | 'pad' | 'car' | 'gate'
 }
 
 /**
@@ -1993,6 +2184,39 @@ export function objectiveFor(state: State, seat: number): Objective | null {
     if (best) return best
   }
   switch (state.mode) {
+    case 'trial': {
+      const plan = state.trial
+      if (!plan || car.finish >= 0) return null
+      // The nearest of what is left to do: the next gate, a token, a crate; home once the line is full or nothing else is left.
+      let best: Objective | null = null
+      let bestD = Infinity
+      const gate = plan.gates[car.gate]
+      if (gate) {
+        best = { x: gate.x, y: gate.y, park: false, what: 'gate' }
+        bestD = far(gate.x, gate.y)
+      }
+      for (const pickup of state.pickups) {
+        if (pickup.lane !== seat) continue
+        const d = far(pickup.x, pickup.y)
+        if (d < bestD) {
+          bestD = d
+          best = { x: pickup.x, y: pickup.y, park: false, what: 'token' }
+        }
+      }
+      if (car.towing < state.rules.maxTow) {
+        for (const crate of state.crates) {
+          if (crate.lane !== seat || crate.carrier >= 0 || crate.guardSeat === seat) continue
+          const d = far(crate.x, crate.y)
+          if (d < bestD) {
+            bestD = d
+            best = { x: crate.x, y: crate.y, park: false, what: 'crate' }
+          }
+        }
+      }
+      const base = state.world.bases[0]!
+      if (car.towing > 0 && (!best || car.towing >= state.rules.maxTow)) return { x: base.x, y: base.y, park: false, what: 'home' }
+      return best
+    }
     case 'collect': {
       let best: Objective | null = null
       let bestD = Infinity
@@ -2070,7 +2294,8 @@ function wreck(state: State, car: Car, cause: 'weapon' | 'pit'): void {
   car.alive = false
   car.hp = 0
   car.deaths += 1
-  car.respawn = Math.round(state.rules.respawnSeconds * TPS)
+  // A trial does not make a driver wait long: the clock is punishment enough.
+  car.respawn = Math.round((state.mode === 'trial' ? Math.min(1, state.rules.respawnSeconds) : state.rules.respawnSeconds) * TPS)
   car.rig.vx = 0
   car.rig.vy = 0
   car.rig.w = 0
@@ -2082,7 +2307,7 @@ function wreck(state: State, car: Car, cause: 'weapon' | 'pit'): void {
   state.events.push({ type: 'killed', seat: car.seat, by, cause })
   car.lastHitBy = -1
   if (state.mode === 'collect') spillTokens(state, car)
-  if (state.mode === 'haul' && car.towing > 0) cutLine(state, car.seat, 0)
+  if ((state.mode === 'haul' || state.mode === 'trial') && car.towing > 0) cutLine(state, car.seat, 0)
   if (state.mode === 'flag') dropFlag(state, car)
   if (killer) checkWin(state)
 }
@@ -2091,8 +2316,29 @@ function settleDeaths(state: State): void {
   for (const car of state.cars) if (car.alive && car.hp <= 0) wreck(state, car, 'weapon')
 }
 
+/** Where a wrecked car comes back in a trial: on the last gate it went through, facing the next, or at the start. */
+function trialPlace(state: State, car: Car): { x: number; y: number; heading: number } {
+  const start = state.world.spawns[0]!
+  const plan = state.trial
+  const last = plan?.gates[car.gate - 1]
+  if (!plan || !last || !discClear(state.world, last.x, last.y, 30)) return { x: start.x, y: start.y, heading: (start.angle * Math.PI) / 180 }
+  const next = plan.gates[car.gate] ?? state.world.bases[0]!
+  return { x: last.x, y: last.y, heading: atan2(next.y - last.y, next.x - last.x) }
+}
+
 function respawnCar(state: State, car: Car): void {
   const { world, rules } = state
+  if (state.mode === 'trial') {
+    const place = trialPlace(state, car)
+    seatRacingCar(car.rig, place.x, place.y, place.heading)
+    car.alive = true
+    car.hp = maxHp(state, car)
+    car.spinGuard = 0
+    car.zipTicks = 0
+    car.zipGuard = 0
+    state.events.push({ type: 'respawn', seat: car.seat })
+    return
+  }
   // The starting spot whose nearest car on another side is farthest off.
   let best = world.spawns[car.seat % world.spawns.length]!
   let bestDistance = -1
@@ -2126,6 +2372,8 @@ function respawnCar(state: State, car: Car): void {
   car.burning = 0
   car.burnBy = -1
   car.stalled = 0
+  car.zipTicks = 0
+  car.zipGuard = 0
   state.events.push({ type: 'respawn', seat: car.seat })
 }
 
@@ -2151,7 +2399,8 @@ function leader(state: State): number {
 }
 
 function checkWin(state: State): void {
-  if (state.over) return
+  // A trial is not won on points: `runTrial` ends it.
+  if (state.over || state.mode === 'trial') return
   const target = modeInfo(state.mode).target(state.rules)
   for (let side = 0; side < sideCount(state); side += 1) {
     if (sideScore(state, side) >= target) return finish(state, side)
@@ -2162,16 +2411,75 @@ function checkWin(state: State): void {
   }
 }
 
-/** `side` is the winning side: a seat in a free-for-all, red (0) or blue (1) in a team mode. */
+/** `side` is the winning side: a seat in a free-for-all, red (0) or blue (1) in a team mode; -1 for a trial nobody won. */
 function finish(state: State, side: number): void {
   state.over = true
   state.winner = side
   state.events.push({ type: 'won', seat: side })
 }
 
+// The time trial.
+
+/** After the first car is home the rest have this long, and no longer. */
+const TRIAL_GRACE = 15 * TPS
+
+/**
+ * One tick of a trial: each car still driving goes through its next gate if
+ * it is on it, and is home the moment nothing is left for it to do. The
+ * trial is over when every car is home, or the clock says so.
+ */
+function runTrial(state: State): void {
+  const plan = state.trial
+  if (!plan || state.over) return
+  const needs = trialNeeds(plan)
+  let driving = 0
+  for (const car of state.cars) {
+    if (car.finish >= 0) continue
+    const gate = car.alive ? plan.gates[car.gate] : undefined
+    if (gate) {
+      const dx = car.rig.x - gate.x
+      const dy = car.rig.y - gate.y
+      if (dx * dx + dy * dy < GATE_RADIUS * GATE_RADIUS) {
+        car.gate += 1
+        car.score += 1
+        state.events.push({ type: 'gate', seat: car.seat, gate: car.gate, of: plan.gates.length, x: gate.x, y: gate.y })
+      }
+    }
+    if (car.score < needs) {
+      driving += 1
+      continue
+    }
+    car.finish = state.tick
+    state.events.push({ type: 'finished', seat: car.seat, ticks: trialTicks(state, car) })
+    if (state.clock > TRIAL_GRACE) state.clock = TRIAL_GRACE
+  }
+  if (driving === 0) endTrial(state)
+}
+
+/** The fastest car home wins; two home on the same tick, or none home at all, and nobody does. */
+function endTrial(state: State): void {
+  if (state.over) return
+  let best = -1
+  let bestTick = Infinity
+  let level = false
+  for (const car of state.cars) {
+    if (car.finish < 0) continue
+    if (car.finish < bestTick) {
+      bestTick = car.finish
+      best = car.seat
+      level = false
+    } else if (car.finish === bestTick) level = true
+  }
+  finish(state, level ? -1 : best)
+}
+
 function runClock(state: State): void {
   if (state.clock < 0 || state.over) return
   if (state.clock > 0) state.clock -= 1
+  if (state.mode === 'trial') {
+    if (state.clock === 0) endTrial(state)
+    return
+  }
   if (state.clock === 0 && !state.overtime) {
     const ahead = leader(state)
     if (ahead >= 0) finish(state, ahead)
@@ -2277,6 +2585,10 @@ export function fingerprint(state: State): number {
     h = mixInt(h, car.burning)
     h = mixInt(h, car.stalled)
     h = mixInt(h, car.shield)
+    h = mixFloat(h, car.rig.z)
+    h = mixInt(h, car.zipTicks)
+    h = mixInt(h, car.gate)
+    h = mixInt(h, car.finish)
     h = mixInt(h, car.name.length)
     for (let i = 0; i < car.name.length; i += 1) h = mixInt(h, car.name.charCodeAt(i))
   }

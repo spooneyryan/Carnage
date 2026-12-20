@@ -7,7 +7,7 @@
 
 import { TILE, encodeGround, groundIndex, normalizeArena, type ArenaDoc, type Spot } from './arena.js'
 
-class Painter {
+export class Painter {
   readonly cells: Uint8Array
   /**
    * A twin painter paints every tile twice: where it is asked, and turned
@@ -65,8 +65,8 @@ class Painter {
   }
 }
 
-const at = (col: number, row: number) => ({ x: Math.round((col + 0.5) * TILE), y: Math.round((row + 0.5) * TILE) })
-const spot = (kind: Spot['kind'], col: number, row: number): Spot => ({ kind, ...at(col, row) })
+export const at = (col: number, row: number) => ({ x: Math.round((col + 0.5) * TILE), y: Math.round((row + 0.5) * TILE) })
+export const spot = (kind: Spot['kind'], col: number, row: number): Spot => ({ kind, ...at(col, row) })
 
 /** A spot and its twin, turned half round the middle of an arena `cols` by `rows`. */
 const twins = (cols: number, rows: number) => (kind: Spot['kind'], col: number, row: number): Spot[] => [

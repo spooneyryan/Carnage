@@ -92,6 +92,9 @@ const SPOT_STYLE: Record<SpotKind, { fill: string; letter: string }> = {
   base2: { fill: '#3a8ee0', letter: 'B' },
   pad: { fill: '#9c968c', letter: 'P' },
   barrel: { fill: '#d8402c', letter: 'K' },
+  zipper: { fill: '#ffd23c', letter: '»' },
+  ramp: { fill: '#f08a2c', letter: '▲' },
+  gate: { fill: '#3cd0c0', letter: '1' },
 }
 
 /** Rings drawn round the spots that cover ground: the reach of a base, a pad. */

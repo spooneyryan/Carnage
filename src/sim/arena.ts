@@ -8,6 +8,10 @@
 // of their own: tokens, crates, each side's base, and control pads. An arena
 // without them still plays every mode (`buildArena` finds stand-ins).
 //
+// Three more things lie on the ground and point somewhere: a zipper, which
+// throws a car along its chevrons; a ramp, which throws one into the air;
+// and a gate, one of the numbered rings a time trial is driven through.
+//
 // The ground is read by GameBase's racing rig, not by anything of ours: the
 // grid becomes a racing track whose surface patches are runs of tiles, so
 // every wheel of every car feels the same grip and drag the racing pack's
@@ -20,6 +24,7 @@ import {
   RACING_HOLE,
   RACING_ICE,
   RACING_OIL,
+  RACING_RAMP,
   RACING_SAND,
   RACING_TARMAC,
   RACING_WATER,
@@ -67,15 +72,62 @@ const BY_CHAR = new Map(GROUND.map((kind, index) => [kind.char, index]))
 export const PIT = BY_CHAR.get('p')!
 export const groundIndex = (char: string): number => BY_CHAR.get(char) ?? 0
 
-export type SpotKind = 'power' | 'gas' | 'shrine' | 'token' | 'crate' | 'base1' | 'base2' | 'pad' | 'barrel'
-export const SPOT_KINDS: readonly SpotKind[] = ['power', 'gas', 'shrine', 'token', 'crate', 'base1', 'base2', 'pad', 'barrel']
+export type SpotKind = 'power' | 'gas' | 'shrine' | 'token' | 'crate' | 'base1' | 'base2' | 'pad' | 'barrel' | 'zipper' | 'ramp' | 'gate'
+export const SPOT_KINDS: readonly SpotKind[] = ['power', 'gas', 'shrine', 'token', 'crate', 'base1', 'base2', 'pad', 'barrel', 'zipper', 'ramp', 'gate']
 /** Kinds an arena has at most one of: placing another moves it. */
 export const SINGLE_SPOTS: readonly SpotKind[] = ['base1', 'base2']
+/** Kinds that point somewhere: these, and only these, keep an `angle`. */
+export const AIMED_SPOTS: readonly SpotKind[] = ['zipper', 'ramp']
 
 export interface Spot {
   kind: SpotKind
   x: number
   y: number
+  /** Degrees, clockwise from east: the way a zipper throws a car, or a ramp launches it. Only on AIMED_SPOTS. */
+  angle?: number
+}
+
+/** A car's middle this near a zipper's is on it. */
+export const ZIPPER_RADIUS = 38
+/** A ramp, along the way it points and across: the patch of ground that launches a car. */
+export const RAMP_LENGTH = 64
+export const RAMP_WIDTH = 84
+/** A car's middle this near a gate's has gone through it. */
+export const GATE_RADIUS = 78
+/**
+ * How high a wall stands to a car in the air, in the same pixels as
+ * everything else: one lower than WALL_CLEAR flies into it, and one that
+ * comes down on it skids across the top at WALL_TOP until it runs off.
+ */
+export const WALL_TOP = 46
+export const WALL_CLEAR = 38
+
+/** A spot's angle as a unit vector; east when it has none. */
+export function spotAim(spot: Spot): { x: number; y: number } {
+  // Quarter turns exactly, so a ramp painted square to the grid throws square to it.
+  const angle = (((spot.angle ?? 0) % 360) + 360) % 360
+  if (angle === 0) return { x: 1, y: 0 }
+  if (angle === 90) return { x: 0, y: 1 }
+  if (angle === 180) return { x: -1, y: 0 }
+  if (angle === 270) return { x: 0, y: -1 }
+  return AIMS[Math.round(angle / 15) % 24]!
+}
+
+/**
+ * Every other way a spot can point: fifteen degrees apart, as constants, so
+ * no machine's sine is asked (the simulation's rule) and none can disagree.
+ */
+const AIMS: ReadonlyArray<{ x: number; y: number }> = [
+  [1, 0], [0.9659258263, 0.2588190451], [0.8660254038, 0.5], [0.7071067812, 0.7071067812], [0.5, 0.8660254038], [0.2588190451, 0.9659258263],
+  [0, 1], [-0.2588190451, 0.9659258263], [-0.5, 0.8660254038], [-0.7071067812, 0.7071067812], [-0.8660254038, 0.5], [-0.9659258263, 0.2588190451],
+  [-1, 0], [-0.9659258263, -0.2588190451], [-0.8660254038, -0.5], [-0.7071067812, -0.7071067812], [-0.5, -0.8660254038], [-0.2588190451, -0.9659258263],
+  [0, -1], [0.2588190451, -0.9659258263], [0.5, -0.8660254038], [0.7071067812, -0.7071067812], [0.8660254038, -0.5], [0.9659258263, -0.2588190451],
+].map(([x, y]) => ({ x: x!, y: y! }))
+
+/** An angle snapped to the fifteen degrees a spot can point by, 0 to 345. */
+export function snapAim(angle: number): number {
+  const turns = Math.round((Number.isFinite(angle) ? angle : 0) / 15)
+  return (((turns % 24) + 24) % 24) * 15
 }
 
 export interface Spawn {
@@ -194,7 +246,9 @@ export function normalizeArena(input: unknown): ArenaDoc {
       if (seen.has(kind)) return []
       seen.add(kind)
     }
-    return [{ kind, x: Math.round(clamp(spot.x, TILE / 2, width - TILE / 2, width / 2)), y: Math.round(clamp(spot.y, TILE / 2, height - TILE / 2, height / 2)) }]
+    const placed: Spot = { kind, x: Math.round(clamp(spot.x, TILE / 2, width - TILE / 2, width / 2)), y: Math.round(clamp(spot.y, TILE / 2, height - TILE / 2, height / 2)) }
+    if (AIMED_SPOTS.includes(kind)) placed.angle = snapAim(Number(spot.angle))
+    return [placed]
   })
 
   return {
@@ -257,6 +311,10 @@ export interface ArenaWorld {
   pads: Spot[]
   /** Where an explosive barrel stands, in every mode. */
   barrels: Spot[]
+  /** Zippers and ramps, in every mode, and the gates of a time trial, in the order they are driven. */
+  zippers: Spot[]
+  ramps: Spot[]
+  gates: Spot[]
   /** How many rectangles the ground came to, and how many the track could keep. */
   patches: number
   dropped: number
@@ -306,8 +364,10 @@ export function buildArena(input: unknown): ArenaWorld {
   const baseSurface = GROUND[base]!.surface
 
   const rects = groundPatches(cells, cols, rows, base)
-  const kept = rects.slice(0, MAX_PATCHES)
-  const patches = kept.map((rect, index) => ({
+  const ramps = doc.spots.filter((spot) => spot.kind === 'ramp')
+  // The ramps are patches too, and go last: later patches lie on top, and a ramp is never the one dropped.
+  const kept = rects.slice(0, Math.max(0, MAX_PATCHES - ramps.length))
+  const patches: Array<Record<string, unknown>> = kept.map((rect, index) => ({
     id: `g${index}`,
     x: (rect.col + rect.w / 2) * TILE,
     y: (rect.row + rect.h / 2) * TILE,
@@ -317,6 +377,9 @@ export function buildArena(input: unknown): ArenaWorld {
     angle: 0,
     surface: GROUND[rect.code]!.surface,
   }))
+  ramps.forEach((ramp, index) => {
+    patches.push({ id: `r${index}`, x: ramp.x, y: ramp.y, shape: 'rect', length: RAMP_LENGTH, width: RAMP_WIDTH, angle: ramp.angle ?? 0, surface: RACING_RAMP })
+  })
 
   // The route a racing track must have: a small loop in the middle, as
   // narrow as the format allows, open on both sides, made of the base ground.
@@ -351,6 +414,9 @@ export function buildArena(input: unknown): ArenaWorld {
     gas: doc.spots.filter((spot) => spot.kind === 'gas'),
     shrines: doc.spots.filter((spot) => spot.kind === 'shrine'),
     barrels: doc.spots.filter((spot) => spot.kind === 'barrel'),
+    zippers: doc.spots.filter((spot) => spot.kind === 'zipper'),
+    ramps,
+    gates: doc.spots.filter((spot) => spot.kind === 'gate'),
     ...modeSpots(doc, width, height),
     patches: rects.length,
     dropped: rects.length - kept.length,

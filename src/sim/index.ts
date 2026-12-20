@@ -2,6 +2,7 @@
 export * from './arena.js'
 export * from './cars.js'
 export * from './arenas.js'
+export * from './trials.js'
 export * from './input.js'
 export * from './modes.js'
 export * from './rules.js'

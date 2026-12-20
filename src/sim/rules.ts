@@ -9,7 +9,7 @@
 // the pairing token: two builds that disagree about the rules refuse to pair
 // rather than desync.
 
-export const RULES_VERSION = 9
+export const RULES_VERSION = 10
 
 export interface RuleSpec {
   key: keyof Rules
@@ -86,6 +86,8 @@ export interface Rules {
   flagSlow: number
   baseScore: number
   captureSeconds: number
+  zipperKick: number
+  trialLimit: number
 }
 
 export const RULE_SPECS: readonly RuleSpec[] = [
@@ -140,6 +142,7 @@ export const RULE_SPECS: readonly RuleSpec[] = [
 
   { key: 'carSpeed', label: 'Car top speed', group: 'Cars', min: 0.5, max: 3, step: 0.05, default: 1, unit: '×' },
   { key: 'carGrip', label: 'Car grip', group: 'Cars', min: 0.4, max: 2, step: 0.05, default: 1, unit: '×' },
+  { key: 'zipperKick', label: 'A zipper adds', group: 'Cars', min: 0, max: 900, step: 20, default: 340, unit: 'px/s', help: 'Along its chevrons, and more than half as much again to a car that meets it off the gas.' },
 
   { key: 'collectToWin', label: 'Tokens to win', group: 'Collect', min: 3, max: 50, step: 1, default: 10 },
   { key: 'collectDrop', label: 'A wreck spills', group: 'Collect', min: 0, max: 100, step: 10, default: 50, unit: '%', help: 'Of the tokens it was carrying, scattered where it died for anyone to take.' },
@@ -159,6 +162,8 @@ export const RULE_SPECS: readonly RuleSpec[] = [
   { key: 'flagSlow', label: 'Carrying the flag leaves', group: 'Capture the flag', min: 0.5, max: 1, step: 0.05, default: 0.9, unit: '× speed' },
 
   { key: 'baseScore', label: 'Points to win', group: 'Bases', min: 20, max: 1000, step: 10, default: 150, help: 'Each pad you hold earns a point a second.' },
+  { key: 'trialLimit', label: 'A time trial is over after', group: 'Time trial', min: 20, max: 600, step: 10, default: 120, unit: 's', help: 'And fifteen seconds after the first car home, if that is sooner.' },
+
   { key: 'captureSeconds', label: 'Parked to take a pad', group: 'Bases', min: 0.5, max: 10, step: 0.5, default: 3, unit: 's', help: "From grey. One of the other car's takes twice as long: it goes grey on the way." },
 ]
 

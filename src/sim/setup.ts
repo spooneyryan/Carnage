@@ -23,11 +23,12 @@ export interface MatchSetup {
 
 export function normalizeSetup(input: unknown): MatchSetup {
   const raw = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>
+  const mode = normalizeMode(raw.mode)
   return {
     arena: raw.arena ? normalizeArena(raw.arena) : quarryArena(),
-    mode: normalizeMode(raw.mode),
+    mode,
     rules: normalizeRules(raw.rules),
-    cars: normalizeCars(raw.cars),
+    cars: normalizeCars(raw.cars, mode),
     models: Array.isArray(raw.models) ? raw.models.slice(0, 6).map(normalizeModel) : [],
     paints: Array.isArray(raw.paints) ? raw.paints.slice(0, 6).map(normalizePaint) : [],
   }
@@ -40,6 +41,7 @@ export function buildMatch(seed: number, setup: MatchSetup): State {
 /** One line for a lobby list: what, where, and to how many. */
 export function describeSetup(setup: MatchSetup): string {
   const info = modeInfo(setup.mode)
+  if (setup.mode === 'trial') return `${info.name} · ${setup.arena.name}`
   const limit = setup.rules.timeLimit > 0 ? `, ${setup.rules.timeLimit} min` : ''
   return `${info.name} · ${setup.arena.name} · first to ${info.target(setup.rules)} ${info.unit.toLowerCase()}${limit}`
 }

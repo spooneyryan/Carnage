@@ -6,7 +6,7 @@
 // the computer is an ordinary match with one seat's keys pressed by this.
 // It only ever plays on one machine, so it may keep its own memory.
 
-import { PIT, TILE, tileAt, type ArenaWorld } from './sim/arena.js'
+import { PIT, TILE, spotAim, tileAt, type ArenaWorld } from './sim/arena.js'
 import { pack, type Input } from './sim/input.js'
 import { distanceField, routeMap, waypoint } from './route.js'
 import { BARREL_RADIUS, CAR_SPEC, PAD_RADIUS, maxHp, nearestFoe, objectiveFor, tuneOf, type Barrel, type Car, type State } from './sim/sim.js'
@@ -72,6 +72,26 @@ function clearance(world: ArenaWorld, barrels: readonly Barrel[], car: Car, angl
   return reach
 }
 
+/**
+ * Whether a ramp lies just ahead, pointing the way the car is going: what
+ * is beyond it (a pit, a wall) is then something to fly over, not to steer
+ * round.
+ */
+function rampAhead(world: ArenaWorld, car: Car, reach: number): boolean {
+  const c = Math.cos(car.rig.heading)
+  const s = Math.sin(car.rig.heading)
+  for (const ramp of world.ramps) {
+    const dx = ramp.x - car.rig.x
+    const dy = ramp.y - car.rig.y
+    const along = dx * c + dy * s
+    const across = -dx * s + dy * c
+    if (along < -40 || along > reach || Math.abs(across) > 46) continue
+    const aim = spotAim(ramp)
+    if (aim.x * c + aim.y * s > 0.8) return true
+  }
+  return false
+}
+
 export function createBot(seat: number, skill = 1): Bot {
   let stuck = 0
   let backing = 0
@@ -85,9 +105,11 @@ export function createBot(seat: number, skill = 1): Bot {
   return {
     input(state) {
       const me = state.cars[seat]
-      // The car to fight: the nearest on another side, of however many there are.
-      const foe = nearestFoe(state, seat)
+      // The car to fight: the nearest on another side, of however many there are. Nobody, in a time trial.
+      const foe = state.mode === 'trial' ? undefined : nearestFoe(state, seat)
       if (!me || !me.alive || state.countdown > 0 || state.over) return 0
+      // In the air there is nothing to steer with: keep the foot down for the landing.
+      if (me.rig.z > 0) return pack({ left: false, right: false, gas: true, brake: false, fire: false, special: false, handbrake: false })
       const { world, rules } = state
       const rig = me.rig
       const speed = Math.hypot(rig.vx, rig.vy)
@@ -158,7 +180,9 @@ export function createBot(seat: number, skill = 1): Bot {
       // A faster car looks further ahead for walls: it is on them sooner.
       const look = Math.round(220 * Math.max(1, tuneOf(state, me).topSpeed / (CAR_SPEC.topSpeed * rules.carSpeed)))
       const ahead = clearance(world, state.barrels, me, rig.heading, look)
-      if (ahead < (way ? 100 : look)) {
+      // Lined up on a ramp, what lies past it is the point of the ramp: hold the line and the speed.
+      const jumping = world.ramps.length > 0 && rampAhead(world, me, look + 120)
+      if (!jumping && ahead < (way ? 100 : look)) {
         const left = clearance(world, state.barrels, me, rig.heading - 0.6, look)
         const right = clearance(world, state.barrels, me, rig.heading + 0.6, look)
         want = rig.heading + (right >= left ? 0.9 : -0.9)

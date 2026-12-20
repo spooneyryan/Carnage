@@ -8,7 +8,7 @@
 
 import type { Rules } from './rules.js'
 
-export type GameMode = 'deathmatch' | 'collect' | 'haul' | 'flag' | 'bases'
+export type GameMode = 'deathmatch' | 'collect' | 'haul' | 'flag' | 'bases' | 'trial'
 
 export interface ModeInfo {
   id: GameMode
@@ -56,6 +56,16 @@ export const GAME_MODES: readonly ModeInfo[] = [
     summary: 'Park on a pad to turn it your colour. Every pad you hold scores.',
     unit: 'Points',
     target: (rules) => rules.baseScore,
+  },
+  {
+    // Not a fight at all: a short course against the clock. Every car has the
+    // course to itself (its own crates and tokens, and the others to drive
+    // through), there are no weapons, and the fastest time wins.
+    id: 'trial',
+    name: 'Time trial',
+    summary: 'A short course against the clock: through the gates, home with the crates. Every car gets the same course to itself, and the best time wins.',
+    unit: 'Time',
+    target: () => 0,
   },
 ]
 
