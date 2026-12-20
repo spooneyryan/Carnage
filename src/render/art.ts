@@ -971,3 +971,119 @@ export function drawPad(ctx: CanvasRenderingContext2D, owner: number, by: number
   }
   ctx.restore()
 }
+
+// -- zippers, ramps and gates ------------------------------------------------------------
+
+/** A zipper at the origin, throwing along +x: a dark pad with three chevrons that light in turn. */
+export function drawZipper(ctx: CanvasRenderingContext2D, time: number): void {
+  ctx.save()
+  ctx.fillStyle = 'rgba(20, 17, 12, 0.85)'
+  roundRect(ctx, -36, -32, 72, 64, 9)
+  ctx.fill()
+  ctx.strokeStyle = 'rgba(255, 210, 60, 0.75)'
+  ctx.lineWidth = 2
+  ctx.stroke()
+  ctx.lineCap = 'round'
+  ctx.lineJoin = 'round'
+  ctx.lineWidth = 8
+  for (let i = 0; i < 3; i += 1) {
+    const x = -20 + i * 19
+    const lit = 0.4 + 0.6 * Math.max(0, Math.sin(time * 9 - i * 1.5))
+    ctx.strokeStyle = `rgba(255, ${Math.round(170 + 70 * lit)}, ${Math.round(40 + 90 * lit)}, ${0.55 + 0.45 * lit})`
+    ctx.beginPath()
+    ctx.moveTo(x - 8, -20)
+    ctx.lineTo(x + 8, 0)
+    ctx.lineTo(x - 8, 20)
+    ctx.stroke()
+  }
+  ctx.restore()
+}
+
+/** A ramp at the origin, seen from above, rising along +x to its lip: `length` by `width`. */
+export function drawRamp(ctx: CanvasRenderingContext2D, length: number, width: number): void {
+  const x0 = -length / 2
+  const y0 = -width / 2
+  ctx.save()
+  // What it throws past the lip: the drop.
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.4)'
+  ctx.fillRect(length / 2, y0 + 5, 12, width - 10)
+  const slope = ctx.createLinearGradient(x0, 0, length / 2, 0)
+  slope.addColorStop(0, '#4a443d')
+  slope.addColorStop(1, '#cdbf9f')
+  ctx.fillStyle = slope
+  ctx.fillRect(x0, y0, length, width)
+  // Tread, closer together toward the top.
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.28)'
+  ctx.lineWidth = 2
+  for (let i = 1; i < 6; i += 1) {
+    const x = x0 + length * (1 - (1 - i / 6) ** 1.5)
+    ctx.beginPath()
+    ctx.moveTo(x, y0 + 6)
+    ctx.lineTo(x, -y0 - 6)
+    ctx.stroke()
+  }
+  // The rails, and a hazard stripe along the lip.
+  ctx.fillStyle = '#2c2823'
+  ctx.fillRect(x0, y0, length, 5)
+  ctx.fillRect(x0, -y0 - 5, length, 5)
+  const lip = length / 2 - 8
+  ctx.fillStyle = '#f2c230'
+  ctx.fillRect(lip, y0, 8, width)
+  ctx.fillStyle = '#1b1814'
+  for (let y = y0; y < -y0; y += 16) ctx.fillRect(lip, y, 8, 8)
+  // An arrow, for which way is up.
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.5)'
+  ctx.beginPath()
+  ctx.moveTo(-4, -12)
+  ctx.lineTo(10, 0)
+  ctx.lineTo(-4, 12)
+  ctx.closePath()
+  ctx.fill()
+  ctx.restore()
+}
+
+/**
+ * A gate of a time trial at the origin, `radius` across: the next one to
+ * drive through bright and turning, the ones after it faint, the ones done
+ * fainter still. The last is the finish, in black and white.
+ */
+export function drawGate(ctx: CanvasRenderingContext2D, label: string, status: 'next' | 'later' | 'done', last: boolean, radius: number, time: number): void {
+  ctx.save()
+  const colour = status === 'done' ? '#7cf09a' : last ? '#ffffff' : '#3cd8c8'
+  ctx.globalAlpha = status === 'next' ? 0.14 : 0.05
+  ctx.fillStyle = colour
+  ctx.beginPath()
+  ctx.arc(0, 0, radius, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.globalAlpha = status === 'next' ? 0.95 : status === 'later' ? 0.4 : 0.22
+  ctx.lineWidth = status === 'next' ? 7 : 4
+  if (last && status !== 'done') {
+    // Chequers: the ring in alternating black and white.
+    const parts = 24
+    for (let i = 0; i < parts; i += 1) {
+      ctx.strokeStyle = i % 2 === 0 ? '#ffffff' : '#111111'
+      ctx.beginPath()
+      ctx.arc(0, 0, radius - 4, (i / parts) * Math.PI * 2 + time * 0.4, ((i + 1) / parts) * Math.PI * 2 + time * 0.4)
+      ctx.stroke()
+    }
+  } else {
+    ctx.strokeStyle = colour
+    ctx.setLineDash([22, 14])
+    ctx.lineDashOffset = status === 'next' ? -time * 40 : 0
+    ctx.beginPath()
+    ctx.arc(0, 0, radius - 4, 0, Math.PI * 2)
+    ctx.stroke()
+    ctx.setLineDash([])
+  }
+  if (status !== 'done') {
+    ctx.font = `800 ${status === 'next' ? 40 : 28}px Bahnschrift, "Arial Narrow", sans-serif`
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.lineWidth = 5
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.6)'
+    ctx.strokeText(label, 0, 2)
+    ctx.fillStyle = colour
+    ctx.fillText(label, 0, 2)
+  }
+  ctx.restore()
+}

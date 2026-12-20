@@ -449,16 +449,24 @@ export function normalizeCars(value: unknown, mode?: GameMode | unknown): number
 }
 
 /**
- * What a time trial on an arena is. Its gates, in the order they were laid;
- * its crates, to be towed to the red base; its tokens, to be driven over.
- * An arena with none of the three still has a trial: two crates from where
- * a hauling match would put them.
+ * What a time trial on an arena is. On a course, which is an arena with
+ * gates or with no weapon spots: its gates, in the order they were laid; its
+ * crates, to be towed to the red base; its tokens, to be driven over. An
+ * arena made for a fight has crates and tokens all over it for its other
+ * modes, and a trial there is short all the same: two crates, home. So is a
+ * course with nothing on it, or a dash to the other car's start when there
+ * is nowhere for a crate to stand.
  */
 export function trialPlan(world: ArenaWorld): TrialPlan {
   const gates = world.gates
+  const course = gates.length > 0 || !world.doc.spots.some((spot) => spot.kind === 'power')
+  if (!course) return { gates, crates: world.crates.slice(0, 2), tokens: [] }
   let crates = world.doc.spots.filter((spot) => spot.kind === 'crate')
   const tokens = world.doc.spots.filter((spot) => spot.kind === 'token').slice(0, 24)
   if (gates.length === 0 && crates.length === 0 && tokens.length === 0) crates = world.crates.slice(0, 2)
+  // Nothing anywhere, not even somewhere a crate could stand: a dash to the other car's start.
+  const far = world.doc.spawns[1]
+  if (gates.length === 0 && crates.length === 0 && tokens.length === 0 && far) return { gates: [{ kind: 'gate', x: far.x, y: far.y }], crates, tokens }
   return { gates, crates: crates.slice(0, 5), tokens }
 }
 
@@ -468,6 +476,25 @@ export const trialNeeds = (plan: TrialPlan): number => plan.gates.length + plan.
 /** A car's time in a trial so far, or its finishing time, in ticks from the start. */
 export function trialTicks(state: State, car: Car): number {
   return Math.max(0, (car.finish >= 0 ? car.finish : state.tick) - START_TICKS)
+}
+
+/** A trial time in words, from ticks: 0:12.34. */
+export function trialClock(ticks: number): string {
+  const hundredths = Math.round((Math.max(0, ticks) * 100) / TPS)
+  const minutes = Math.floor(hundredths / 6000)
+  const seconds = Math.floor(hundredths / 100) % 60
+  const pad = (n: number) => (n < 10 ? `0${n}` : String(n))
+  return `${minutes}:${pad(seconds)}.${pad(hundredths % 100)}`
+}
+
+/** How far through a trial a car is: of each kind of thing, how many it has done and how many there are. */
+export function trialProgress(state: State, car: Car): { gates: [number, number]; crates: [number, number]; tokens: [number, number] } {
+  const plan = state.trial ?? { gates: [], crates: [], tokens: [] }
+  let left = 0
+  for (const pickup of state.pickups) if (pickup.lane === car.seat && pickup.kind === 'token') left += 1
+  const tokens = Math.max(0, plan.tokens.length - left)
+  const crates = Math.max(0, Math.min(plan.crates.length, car.score - car.gate - tokens))
+  return { gates: [car.gate, plan.gates.length], crates: [crates, plan.crates.length], tokens: [tokens, plan.tokens.length] }
 }
 
 /**

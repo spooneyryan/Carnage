@@ -17,8 +17,11 @@ import {
   PAD_RADIUS,
   MAX_COLS,
   MAX_ROWS,
+  GATE_RADIUS,
   MIN_COLS,
   MIN_ROWS,
+  RAMP_LENGTH,
+  RAMP_WIDTH,
   TILE,
   blankArena,
   decodeGround,
@@ -58,8 +61,12 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string): T => {
 
 // -- tools -----------------------------------------------------------------------
 
-type Tool = 'brush' | 'line' | 'rect' | 'ellipse' | 'fill' | 'pick' | 'car1' | 'car2' | 'power' | 'gas' | 'shrine' | 'token' | 'crate' | 'base1' | 'base2' | 'pad' | 'barrel' | 'erase'
-const SPOT_TOOLS: readonly Tool[] = ['power', 'gas', 'shrine', 'token', 'crate', 'base1', 'base2', 'pad', 'barrel']
+type Tool = 'brush' | 'line' | 'rect' | 'ellipse' | 'fill' | 'pick' | 'car1' | 'car2' | 'power' | 'gas' | 'shrine' | 'token' | 'crate' | 'base1' | 'base2' | 'pad' | 'barrel' | 'zipper' | 'ramp' | 'gate' | 'erase'
+const SPOT_TOOLS: readonly Tool[] = ['power', 'gas', 'shrine', 'token', 'crate', 'base1', 'base2', 'pad', 'barrel', 'gate']
+/** Spots that point somewhere: placed with a click, aimed with a drag, as a car's start is. */
+const AIMED_TOOLS: readonly Tool[] = ['zipper', 'ramp']
+/** How long and wide each is on the ground, to draw it to size. */
+const AIMED_SIZE: Record<string, [number, number]> = { zipper: [72, 64], ramp: [RAMP_LENGTH, RAMP_WIDTH] }
 
 const TOOLS: ReadonlyArray<{ id: Tool; label: string; key: string }> = [
   { id: 'brush', label: 'Brush', key: 'b' },
@@ -79,6 +86,9 @@ const TOOLS: ReadonlyArray<{ id: Tool; label: string; key: string }> = [
   { id: 'base2', label: 'Blue base', key: '4' },
   { id: 'pad', label: 'Control pad', key: 'p' },
   { id: 'barrel', label: 'Barrel', key: 'k' },
+  { id: 'zipper', label: 'Zipper', key: 'z' },
+  { id: 'ramp', label: 'Ramp', key: 'j' },
+  { id: 'gate', label: 'Trial gate', key: 'o' },
   { id: 'erase', label: 'Remove spots', key: 'x' },
 ]
 
@@ -98,7 +108,10 @@ const SPOT_STYLE: Record<SpotKind, { fill: string; letter: string }> = {
 }
 
 /** Rings drawn round the spots that cover ground: the reach of a base, a pad. */
-const SPOT_RING: Partial<Record<SpotKind, number>> = { base1: BASE_RADIUS, base2: BASE_RADIUS, pad: PAD_RADIUS, barrel: defaultRules().barrelRadius }
+const SPOT_RING: Partial<Record<SpotKind, number>> = { base1: BASE_RADIUS, base2: BASE_RADIUS, pad: PAD_RADIUS, barrel: defaultRules().barrelRadius, gate: GATE_RADIUS }
+
+/** The way the last zipper and the last ramp were aimed: the next one starts out the same. */
+const lastAim: Record<string, number> = { zipper: 0, ramp: 0 }
 
 const MAX_SPOTS = 200
 
@@ -393,10 +406,35 @@ function paint(): void {
     ctx.stroke()
     ctx.setLineDash([])
   }
+  // A zipper and a ramp to size, with an arrow for the way each throws.
+  for (const spot of spots) {
+    const sized = AIMED_SIZE[spot.kind]
+    if (!sized) continue
+    ctx.save()
+    ctx.translate(view.ox + spot.x * unit, view.oy + spot.y * unit)
+    ctx.rotate(((spot.angle ?? 0) * Math.PI) / 180)
+    const len = sized[0] * unit
+    const wid = sized[1] * unit
+    ctx.fillStyle = 'rgba(0,0,0,0.35)'
+    ctx.fillRect(-len / 2, -wid / 2, len, wid)
+    ctx.strokeStyle = SPOT_STYLE[spot.kind].fill
+    ctx.lineWidth = 2
+    ctx.strokeRect(-len / 2, -wid / 2, len, wid)
+    ctx.fillStyle = SPOT_STYLE[spot.kind].fill
+    ctx.beginPath()
+    ctx.moveTo(len / 2 + Math.max(8, 0.5 * s), 0)
+    ctx.lineTo(len / 2, -wid / 3)
+    ctx.lineTo(len / 2, wid / 3)
+    ctx.closePath()
+    ctx.fill()
+    ctx.restore()
+  }
+  // Gates are driven through in the order they were laid: each wears its number.
+  let gateNumber = 0
   for (const spot of spots) {
     const x = view.ox + spot.x * unit
     const y = view.oy + spot.y * unit
-    const style = SPOT_STYLE[spot.kind]
+    const style = spot.kind === 'gate' ? { fill: SPOT_STYLE.gate.fill, letter: String((gateNumber += 1)) } : SPOT_STYLE[spot.kind]
     ctx.fillStyle = 'rgba(0,0,0,0.6)'
     ctx.beginPath()
     ctx.arc(x, y, r + 2, 0, Math.PI * 2)
@@ -463,6 +501,8 @@ function paint(): void {
 
 interface Drag {
   tool: Tool
+  /** The zipper or ramp being aimed, and its twin under a mirror. */
+  aimed?: Spot[]
   startCol: number
   startRow: number
   col: number
@@ -533,6 +573,14 @@ board.addEventListener('pointerdown', (event) => {
     draw()
     return
   }
+  if (AIMED_TOOLS.includes(use)) {
+    if (!inside) return
+    const x = snapSpot(at.x)
+    const y = snapSpot(at.y)
+    drag = { tool: use, aimed: placeAimed(use as SpotKind, x, y, lastAim[use] ?? 0), startCol: at.col, startRow: at.row, col: at.col, row: at.row, startX: x, startY: y }
+    draw()
+    return
+  }
   if (use === 'erase') {
     eraseSpots(at.x, at.y)
     drag = { tool: use, startCol: at.col, startRow: at.row, col: at.col, row: at.row, startX: at.x, startY: at.y }
@@ -573,6 +621,14 @@ board.addEventListener('pointermove', (event) => {
     setCells(lineCells(drag.col, drag.row, at.col, at.row).flatMap(([c, r]) => brushCells(c, r, size)), ground)
   } else if (drag.tool === 'erase') {
     eraseSpots(at.x, at.y)
+  } else if (drag.aimed) {
+    const dx = at.x - drag.startX
+    const dy = at.y - drag.startY
+    if (Math.hypot(dx, dy) > TILE * 0.6) {
+      const angle = wrapDegrees(Math.round(((Math.atan2(dy, dx) * 180) / Math.PI) / 15) * 15)
+      lastAim[drag.tool] = angle
+      aimSpots(drag.aimed, angle)
+    }
   } else if (drag.tool === 'car1' || drag.tool === 'car2') {
     const dx = at.x - drag.startX
     const dy = at.y - drag.startY
@@ -631,6 +687,38 @@ function addSpots(kind: SpotKind, x: number, y: number): void {
     }
     spots.push({ kind, x: px, y: py })
   }
+}
+
+/**
+ * A zipper or a ramp, where one was clicked: any spot already there makes
+ * way. Under a mirror its twin lands on the other side, aimed the mirrored
+ * way. Returns what was placed, for the drag that aims it.
+ */
+function placeAimed(kind: SpotKind, x: number, y: number, angle: number): Spot[] {
+  const twin = mirrorStart(x, y, angle, cols * TILE, rows * TILE, mirror)
+  const wanted: Spot[] = [{ kind, x, y, angle }]
+  if (twin) wanted.push({ kind, x: snapSpot(twin.x), y: snapSpot(twin.y), angle: twin.angle })
+  const placed: Spot[] = []
+  for (const spot of wanted) {
+    if (placed.some((p) => p.x === spot.x && p.y === spot.y)) continue
+    spots = spots.filter((s) => Math.abs(s.x - spot.x) >= TILE / 2 || Math.abs(s.y - spot.y) >= TILE / 2)
+    if (spots.length >= MAX_SPOTS) {
+      toast(`An arena holds at most ${MAX_SPOTS} spots`)
+      break
+    }
+    spots.push(spot)
+    placed.push(spot)
+  }
+  return placed
+}
+
+/** Turn what a drag is aiming: the spot itself, and its twin the mirrored way. */
+function aimSpots(aimed: Spot[], angle: number): void {
+  const [first, twin] = aimed
+  if (!first) return
+  first.angle = angle
+  const mirrored = mirrorStart(first.x, first.y, angle, cols * TILE, rows * TILE, mirror)
+  if (twin && mirrored) twin.angle = mirrored.angle
 }
 
 /** A base is one of a kind: placing it moves it. Under a mirror the other side's lands on the twin. */

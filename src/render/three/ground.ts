@@ -11,7 +11,7 @@
 // z here, and y is up.
 
 import { TILE_TERRAIN_DEFAULTS, buildTileTerrain, type MeshData, type TileStand, type TileTerrain } from '@ccllc/arcade/view3d'
-import { GROUND, TILE, type ArenaWorld } from '../../sim/index.js'
+import { GROUND, RAMP_LENGTH, RAMP_WIDTH, TILE, spotAim, type ArenaWorld } from '../../sim/index.js'
 
 export type { MeshData }
 
@@ -50,3 +50,19 @@ export function heightAt(world: Grid, _heights: Float32Array, x: number, y: numb
 }
 
 export const PIT_KIND = GROUND.findIndex((kind) => kind.char === 'p')
+
+/** How high a ramp's lip stands. Only a picture: the simulation's ramp is a patch of ground that throws. */
+export const RAMP_RISE = 26
+
+/** How high a ramp's slope stands under a point: 0 off every ramp. */
+export function rampRise(world: Pick<ArenaWorld, 'ramps'>, x: number, y: number): number {
+  let best = 0
+  for (const ramp of world.ramps) {
+    const aim = spotAim(ramp)
+    const along = (x - ramp.x) * aim.x + (y - ramp.y) * aim.y
+    const across = (y - ramp.y) * aim.x - (x - ramp.x) * aim.y
+    if (Math.abs(along) > RAMP_LENGTH / 2 || Math.abs(across) > RAMP_WIDTH / 2) continue
+    best = Math.max(best, (along / RAMP_LENGTH + 0.5) * RAMP_RISE)
+  }
+  return best
+}

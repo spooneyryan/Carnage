@@ -230,10 +230,14 @@ export function arenaProblems(doc: ArenaDoc): Problem[] {
     if (!passable(code)) out.push({ level: 'error', text: `Car ${i + 1} starts on ${GROUND[code]!.name.toLowerCase()}`, x: spawn.x, y: spawn.y })
   })
 
+  // A ramp takes a car over what it cannot drive through, so with one about, "cannot be reached" proves nothing.
+  const ramps = doc.spots.some((s) => s.kind === 'ramp')
+  // An arena with gates is a time-trial course: it has no shooting, and no gas to run out of.
+  const course = doc.spots.some((s) => s.kind === 'gate')
   const first = spawns[0]!
   const reach = reachableFrom(cells, cols, rows, Math.floor(first.x / TILE), Math.floor(first.y / TILE))
   const second = spawns[1]!
-  if (passable(cells[at(first.x, first.y)]!) && passable(cells[at(second.x, second.y)]!) && !reach[at(second.x, second.y)]) {
+  if (!ramps && !course && passable(cells[at(first.x, first.y)]!) && passable(cells[at(second.x, second.y)]!) && !reach[at(second.x, second.y)]) {
     out.push({ level: 'error', text: 'The two cars cannot drive to each other', x: second.x, y: second.y })
   }
 
@@ -244,7 +248,7 @@ export function arenaProblems(doc: ArenaDoc): Problem[] {
     if (!passable(cells[i]!)) {
       blocked += 1
       if (blocked <= 3) out.push({ level: 'warning', text: `A ${SPOT_NAMES[spot.kind]} is on ${GROUND[cells[i]!]!.name.toLowerCase()}: nothing appears there`, x: spot.x, y: spot.y })
-    } else if (!reach[i]) {
+    } else if (!reach[i] && !ramps) {
       unreachable += 1
       if (unreachable <= 3) out.push({ level: 'warning', text: `A ${SPOT_NAMES[spot.kind]} cannot be reached from car 1's start`, x: spot.x, y: spot.y })
     }
@@ -253,8 +257,8 @@ export function arenaProblems(doc: ArenaDoc): Problem[] {
   if (unreachable > 3) out.push({ level: 'warning', text: `…and ${unreachable - 3} more spots nobody can reach` })
 
   const count = (kind: string) => doc.spots.filter((s) => s.kind === kind).length
-  if (count('gas') === 0) out.push({ level: 'warning', text: 'No gas spots: cans still turn up, anywhere at all' })
-  if (count('power') === 0) out.push({ level: 'warning', text: 'No weapon spots: weapons still turn up, anywhere at all' })
+  if (count('gas') === 0 && !course) out.push({ level: 'warning', text: 'No gas spots: cans still turn up, anywhere at all' })
+  if (count('power') === 0 && !course) out.push({ level: 'warning', text: 'No weapon spots: weapons still turn up, anywhere at all' })
 
   // The other ways to win. An arena without their spots still plays them
   // (the game finds stand-ins), so only spots that are there are judged.

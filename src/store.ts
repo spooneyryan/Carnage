@@ -13,7 +13,7 @@ import { defineFormat, defineLibrary, defineSettings, createIndexedDbStorage, re
 import type { SpriteAsset } from '@ccllc/arcade/sprite'
 import type { SfxDefinition } from '@ccllc/arcade/sfx'
 import type { BurstDefinition } from '@ccllc/arcade/burst'
-import { BUILTIN_ARENAS, normalizeArena, normalizeRules, type ArenaDoc, type Rules } from './sim/index.js'
+import { BUILTIN_ARENAS, TRIAL_COURSES, normalizeArena, normalizeRules, type ArenaDoc, type Rules } from './sim/index.js'
 
 // -- arenas --------------------------------------------------------------------
 
@@ -43,14 +43,22 @@ export interface ArenaChoice {
   load(): ArenaDoc
 }
 
-/** Every arena a match can be played on: the built-in ones, then the shelf. */
-export function arenaChoices(): ArenaChoice[] {
-  const out: ArenaChoice[] = BUILTIN_ARENAS.map((arena) => ({
-    key: `builtin:${arena.id}`,
-    name: arena.name,
-    summary: arena.summary,
-    load: arena.make,
-  }))
+/**
+ * Every arena a match can be played on: the built-in ones, then the shelf.
+ * A time trial has its own courses, which come first for it; it can be run
+ * on any arena all the same.
+ */
+export function arenaChoices(mode?: string): ArenaChoice[] {
+  const courses: ArenaChoice[] =
+    mode === 'trial' ? TRIAL_COURSES.map((course) => ({ key: `course:${course.id}`, name: course.name, summary: course.summary, load: course.make })) : []
+  const out: ArenaChoice[] = courses.concat(
+    BUILTIN_ARENAS.map((arena) => ({
+      key: `builtin:${arena.id}`,
+      name: arena.name,
+      summary: arena.summary,
+      load: arena.make,
+    })),
+  )
   for (const entry of arenaLibrary.list()) {
     out.push({
       key: `saved:${entry.id}`,
@@ -73,6 +81,40 @@ export function readTestArena(): ArenaDoc | null {
   return raw && typeof raw === 'object' ? normalizeArena(raw) : null
 }
 
+// -- best times ------------------------------------------------------------------
+//
+// A time trial's best time on this machine, one per course and set of rules:
+// change the course or a rule and it is a different board.
+
+const BEST_KEY = 'carnage.trial-best.v1'
+
+/** What a best time is filed under: the course as painted and the rules it was driven by. */
+export function trialKey(arena: ArenaDoc, rules: Rules): string {
+  const text = JSON.stringify([arena.cols, arena.rows, arena.ground, arena.spawns, arena.spots, rules])
+  let hash = 0x811c9dc5
+  for (let i = 0; i < text.length; i += 1) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193)
+  return (hash >>> 0).toString(36)
+}
+
+function bestTimes(): Record<string, number> {
+  const raw = readJson(BEST_KEY)
+  return raw && typeof raw === 'object' ? (raw as Record<string, number>) : {}
+}
+
+/** The best time on a course, in ticks, or -1 when it has never been finished. */
+export function trialBest(key: string): number {
+  const ticks = bestTimes()[key]
+  return typeof ticks === 'number' && Number.isFinite(ticks) && ticks > 0 ? ticks : -1
+}
+
+/** File a finishing time. True when it is the best there has been. */
+export function saveTrialBest(key: string, ticks: number): boolean {
+  const best = trialBest(key)
+  if (best >= 0 && ticks >= best) return false
+  writeJson(BEST_KEY, { ...bestTimes(), [key]: ticks })
+  return true
+}
+
 // -- preferences ---------------------------------------------------------------
 
 export interface Preferences extends Record<string, unknown> {
@@ -85,6 +127,8 @@ export interface Preferences extends Record<string, unknown> {
   minimap: boolean
   name: string
   arena: string
+  /** The course a time trial was last run on: its own choice, apart from the arena. */
+  course: string
   mode: string
   /** How many cars a match on this machine has: the players, and computer cars for the rest. */
   cars: number
@@ -117,8 +161,9 @@ export const preferences = defineSettings<Preferences>({
     minimap: { type: 'boolean', default: true },
     name: { type: 'string', default: 'Driver', maxLength: 24 },
     arena: { type: 'string', default: 'builtin:quarry', maxLength: 80 },
+    course: { type: 'string', default: 'course:slalom', maxLength: 80 },
     mode: { type: 'string', default: 'deathmatch', maxLength: 20 },
-    cars: { type: 'number', default: 2, min: 2, max: 6, step: 1 },
+    cars: { type: 'number', default: 2, min: 1, max: 6, step: 1 },
     model: { type: 'number', default: 0, min: 0, max: 6, step: 1 },
     model2: { type: 'number', default: 0, min: 0, max: 6, step: 1 },
     paint: { type: 'number', default: 0, min: 0, max: 8, step: 1 },

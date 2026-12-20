@@ -35,6 +35,9 @@ import {
   sideScore,
   teamOf,
   teamPlay,
+  trialClock,
+  trialNeeds,
+  trialTicks,
   buildMatch,
   cleanName,
   drainEvents,
@@ -44,7 +47,7 @@ import {
   type MatchSetup,
   type State,
 } from './sim/index.js'
-import { ACTIONS, ACTION_LABELS, arenaChoices, loadBindings, loadRules, loadWorkshop, preferences, readTestArena, type KeySet, type Workshop } from './store.js'
+import { ACTIONS, ACTION_LABELS, arenaChoices, loadBindings, loadRules, loadWorkshop, preferences, readTestArena, saveTrialBest, trialBest, trialKey, type KeySet, type Workshop } from './store.js'
 import { buildControlsTab, buildDisplayTab, buildRulesTab } from './ui/settings.js'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => {
@@ -169,23 +172,27 @@ function toast(text: string, ms = 2600): void {
 // -- the arena list ----------------------------------------------------------------
 
 const arenaSelect = $<HTMLSelectElement>('arena-select')
+/** A time trial keeps its own choice of course, apart from the arena the other modes are played on. */
+const onTrial = (): boolean => $<HTMLSelectElement>('mode-select').value === 'trial'
+const arenaPreference = (): 'arena' | 'course' => (onTrial() ? 'course' : 'arena')
 function fillArenas(): void {
   arenaSelect.replaceChildren()
-  const choices = arenaChoices()
+  const choices = arenaChoices($<HTMLSelectElement>('mode-select').value)
   for (const choice of choices) {
     const option = document.createElement('option')
     option.value = choice.key
     option.textContent = choice.key.startsWith('saved:') ? `${choice.name} (yours)` : choice.name
     arenaSelect.append(option)
   }
-  const wanted = preferences.get('arena')
+  const wanted = preferences.get(arenaPreference())
   arenaSelect.value = choices.some((c) => c.key === wanted) ? wanted : choices[0]!.key
   relabel(arenaSelect, false)
 }
 arenaSelect.addEventListener('change', () => {
-  preferences.set('arena', arenaSelect.value)
+  preferences.set(arenaPreference(), arenaSelect.value)
   relabel(arenaSelect, true)
   wipeArena()
+  showModeSummary()
   startAttract()
 })
 
@@ -203,6 +210,18 @@ const showModeSummary = () => {
   const chosen = normalizeMode(modeSelect.value)
   // Read off the page: the car picker is filled in below this, and this runs first.
   const n = Number($<HTMLSelectElement>('cars-select').value) || MIN_CARS
+  // Alone against the computer is a run on your own.
+  const solo = chosen === 'trial' && n === 1
+  const cpu = document.querySelector('[data-go="cpu"] .choice-text')
+  if (cpu) cpu.textContent = solo ? 'Solo run' : 'VS computer'
+  if (chosen === 'trial') {
+    // The best there has been on this course, by these rules.
+    const choice = arenaChoices('trial').find((c) => c.key === arenaSelect.value)
+    const best = choice ? trialBest(trialKey(choice.load(), loadRules())) : -1
+    const who = solo ? ' Just you and the clock.' : n > 2 ? ` ${n} cars, each with the course to itself.` : ''
+    $('mode-summary').textContent = `${modeInfo(chosen).summary}${who}${best >= 0 ? ` Your best here: ${trialClock(best)}.` : ''}`
+    return
+  }
   // With more than two cars, say who is with whom.
   const sides = n <= 2 ? '' : teamPlay(chosen) ? ` ${n} cars in two teams: ${Math.ceil(n / 2)} red, ${Math.floor(n / 2)} blue.` : ` ${n} cars, every one for itself.`
   $('mode-summary').textContent = modeInfo(chosen).summary + sides
@@ -211,6 +230,9 @@ showModeSummary()
 modeSelect.addEventListener('change', () => {
   preferences.set('mode', modeSelect.value)
   relabel(modeSelect, true)
+  // A time trial has its own courses, and can be run by one car.
+  fillArenas()
+  fillCars()
   showModeSummary()
   startAttract()
 })
@@ -222,15 +244,21 @@ modeSelect.addEventListener('change', () => {
 // the menu shows that many computer cars at it.
 
 const carsSelect = $<HTMLSelectElement>('cars-select')
-for (let n = MIN_CARS; n <= MAX_CARS; n += 1) {
-  const option = document.createElement('option')
-  option.value = String(n)
-  option.textContent = `${n} cars`
-  carsSelect.append(option)
+/** Two cars at least, but for a time trial, which one car can run alone. */
+function fillCars(): void {
+  const least = onTrial() ? 1 : MIN_CARS
+  carsSelect.replaceChildren()
+  for (let n = least; n <= MAX_CARS; n += 1) {
+    const option = document.createElement('option')
+    option.value = String(n)
+    option.textContent = n === 1 ? 'Just you' : `${n} cars`
+    carsSelect.append(option)
+  }
+  carsSelect.value = String(Math.min(MAX_CARS, Math.max(least, Math.round(preferences.get('cars')))))
+  relabel(carsSelect, false)
 }
-carsSelect.value = String(Math.min(MAX_CARS, Math.max(MIN_CARS, Math.round(preferences.get('cars')))))
+fillCars()
 const chosenCars = (): number => Number(carsSelect.value) || MIN_CARS
-relabel(carsSelect, false)
 showModeSummary()
 carsSelect.addEventListener('change', () => {
   preferences.set('cars', chosenCars())
@@ -394,9 +422,11 @@ function drawPreview(current: State, alpha: number, dt: number): void {
   })
 }
 
-function chosenSetup(): MatchSetup {
-  const choice = arenaChoices().find((c) => c.key === arenaSelect.value) ?? arenaChoices()[0]!
-  const cars = chosenCars()
+function chosenSetup(least = 1): MatchSetup {
+  const all = arenaChoices(modeSelect.value)
+  const choice = all.find((c) => c.key === arenaSelect.value) ?? all[0]!
+  // Two players on one screen are two cars, whatever the picker says.
+  const cars = Math.max(least, chosenCars())
   // Every car at random here; beginLocal puts the players in the cars they picked.
   return normalizeSetup({ arena: choice.load(), mode: modeSelect.value, rules: loadRules(), cars, models: matchModels(0, cars) })
 }
@@ -445,9 +475,12 @@ function dropHands(): void {
   bots = []
 }
 
-function beginLocal(next: Mode, setup: MatchSetup): void {
+function beginLocal(next: Mode, setup: MatchSetup, keepHands = false): void {
   leaveOnline()
-  dropHands()
+  // Starting the same match again keeps the hands on the keys: a held accelerator is still held.
+  const kept = keepHands && next === mode && hands.length > 0
+  if (kept) bots = []
+  else dropHands()
   mode = next
   // The players drive what they picked in the garage; the computer keeps its draw, rematches too.
   const players = next === 'local' ? 2 : next === 'cpu' ? 1 : 0
@@ -461,12 +494,14 @@ function beginLocal(next: Mode, setup: MatchSetup): void {
   state = buildMatch((Math.random() * 2 ** 31) | 0, setup)
   renderer.reset(state)
   const bindings = loadBindings()
-  if (next === 'local') hands = [createHands('left', bindings, 0), createHands('right', bindings, 1)]
+  if (kept) void 0
+  else if (next === 'local') hands = [createHands('left', bindings, 0), createHands('right', bindings, 1)]
   else if (next === 'cpu') hands = [createHands('solo', bindings, 0)]
   // The players take the first seats; the computer drives every one after.
   for (let seat = hands.length; seat < state.cars.length; seat += 1) bots.push(createBot(seat))
   paused = false
   overAt = -1
+  timed.clear()
   mountHuds(next === 'attract' ? 0 : next === 'local' ? 2 : 1)
   // The opening count, heard when there is someone to hear it.
   const opening = drainEvents(state)
@@ -479,10 +514,50 @@ function startAttract(): void {
 
 function startMatch(kind: 'local' | 'cpu'): void {
   void renderer.sounds.resume()
-  beginLocal(kind, chosenSetup())
+  beginLocal(kind, chosenSetup(kind === 'local' ? 2 : 1))
   show(null)
   showView()
-  hintView()
+  if (state?.mode === 'trial' && !boundToDriving('KeyR')) toast('R starts the run again', 3000)
+  else hintView()
+}
+
+/** The same match again, from the top: Again on the results, and R in a time trial. */
+function restart(): void {
+  if (!lastSetup || (mode !== 'local' && mode !== 'cpu')) return
+  beginLocal(mode, normalizeSetup({ arena: lastSetup.arena, mode: lastSetup.mode, rules: loadRules(), cars: lastSetup.cars }), true)
+  show(null)
+}
+
+// -- a time trial's times ------------------------------------------------------------------
+//
+// Every car a person here drives has its finishing time filed against the
+// course and the rules, and is told how it did. `timed` is who has been told.
+
+const timed = new Set<number>()
+let newBest = false
+
+function mySeats(): number[] {
+  if (mode === 'online') return session ? [session.seat] : []
+  return mode === 'attract' ? [] : hands.map((_, seat) => seat)
+}
+
+function noteTimes(current: State): void {
+  if (current.mode !== 'trial') return
+  for (const seat of mySeats()) {
+    const car = current.cars[seat]
+    if (!car || car.finish < 0 || timed.has(seat)) continue
+    if (timed.size === 0) newBest = false
+    timed.add(seat)
+    const ticks = trialTicks(current, car)
+    const key = trialKey(current.world.doc, current.rules)
+    const before = trialBest(key)
+    if (saveTrialBest(key, ticks)) {
+      newBest = true
+      toast(before >= 0 ? `A new best: ${trialClock(ticks)}, ${trialClock(before - ticks)} quicker` : `${trialClock(ticks)}: a time to beat`, 4000)
+    } else {
+      toast(`${trialClock(ticks)} · your best is ${trialClock(before)}`, 4000)
+    }
+  }
 }
 
 function quitToMenu(): void {
@@ -762,10 +837,15 @@ $('again').addEventListener('click', () => {
     $('results-note').textContent = 'Waiting for the other player…'
     return
   }
-  if (lastSetup && (mode === 'local' || mode === 'cpu')) {
-    beginLocal(mode, normalizeSetup({ arena: lastSetup.arena, mode: lastSetup.mode, rules: loadRules(), cars: lastSetup.cars }))
-    show(null)
-  }
+  restart()
+})
+// R, in a time trial on this machine: straight back to the start, in the middle of a run or after one.
+window.addEventListener('keydown', (event) => {
+  if (event.code !== 'KeyR' || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return
+  if ((event.target as HTMLElement)?.closest?.('input, select, textarea')) return
+  if (!state || state.mode !== 'trial' || (mode !== 'local' && mode !== 'cpu') || boundToDriving('KeyR')) return
+  if (!inMatch() && $('results').hidden) return
+  restart()
 })
 
 function setPaused(next: boolean): void {
@@ -1002,6 +1082,7 @@ createLoop({
       const seat = views[i]?.seat ?? i
       huds[i]!.update(current, seat, '', mode === 'online' ? current.cars[1 - seat]?.name ?? '' : '')
     }
+    noteTimes(current)
 
     if (current.over && mode !== 'attract') {
       if (overAt < 0) overAt = performance.now()
@@ -1045,7 +1126,43 @@ function sideNames(current: State): string[] {
   return current.cars.map((car) => LIVERY_NAMES[car.seat] ?? 'They')
 }
 
+/** A time trial's results: who was home first, every car's time, and the best there has been here. */
+function showTrialResults(current: State): void {
+  const names = sideNames(current)
+  const alone = current.cars.length === 1
+  const winner = current.winner
+  const home = current.cars.filter((car) => car.finish >= 0)
+  const name = names[winner] ?? ''
+  const title = alone
+    ? home.length > 0
+      ? `Home in ${trialClock(trialTicks(current, current.cars[0]!))}`
+      : 'Out of time'
+    : winner >= 0
+      ? `${name} ${name === 'You' || name === 'They' ? 'win' : 'wins'}!`
+      : home.length > 0
+        ? 'A dead heat'
+        : 'Nobody made it home'
+  $('results-title').textContent = title
+  $('results-title').className = winner === 0 || (alone && home.length > 0) ? 'red' : winner === 1 ? 'blue' : ''
+  // Fastest first; a car that never made it, by how far it got.
+  const rows = [...current.cars].sort((x, y) => (x.finish < 0 ? 1 : 0) - (y.finish < 0 ? 1 : 0) || x.finish - y.finish || y.score - x.score)
+  $('results-score').textContent = alone
+    ? home.length > 0
+      ? ''
+      : `${current.cars[0]!.score} of ${current.trial ? trialNeeds(current.trial) : 0} done`
+    : rows.map((car) => `${names[car.seat]} ${car.finish >= 0 ? trialClock(trialTicks(current, car)) : 'not home'}`).join(' · ')
+  const best = trialBest(trialKey(current.world.doc, current.rules))
+  const parts: string[] = []
+  if (newBest && timed.size > 0) parts.push('A new best!')
+  else if (best >= 0) parts.push(`Your best here: ${trialClock(best)}.`)
+  if (mode === 'online') parts.push('Again asks the other player for a rematch.')
+  else if (!boundToDriving('KeyR')) parts.push('R goes again.')
+  $('results-note').textContent = parts.join(' ')
+  show('results')
+}
+
 function showResults(current: State): void {
+  if (current.mode === 'trial') return showTrialResults(current)
   const [a, b] = current.cars
   if (!a || !b) return
   const names = sideNames(current)
@@ -1085,7 +1202,9 @@ if (testArena) {
   $('quit').textContent = 'Back to the editor'
   $('results-menu').textContent = 'Back to the editor'
   void renderer.sounds.resume()
-  beginLocal('cpu', normalizeSetup({ arena: testArena, mode: preferences.get('mode'), rules: loadRules() }))
+  // An arena with gates in it is a course: test it as one, alone.
+  const course = testArena.spots.some((spot) => spot.kind === 'gate')
+  beginLocal('cpu', normalizeSetup({ arena: testArena, mode: course ? 'trial' : preferences.get('mode'), rules: loadRules(), cars: course || preferences.get('mode') === 'trial' ? 1 : undefined }))
   show(null)
   showView()
   toast(`Test drive: ${testArena.name}. Esc, then Back to the editor, when you are done.`, 5000)

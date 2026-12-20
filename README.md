@@ -120,6 +120,38 @@ Every mode's numbers are under **Settings**, Rules.
 - **Control the bases.** Park on a pad for three seconds to turn it your
   colour (the other car's goes grey first). Every pad you hold scores a
   point a second; first to 150. Two cars on one pad hold it as it is.
+- **Time trial.** A short course against the clock, with no shooting in it
+  and no gas to run out of. See below.
+
+### Time trials
+
+Pick **Time trial** and the arena picker lists the courses first: **The
+Slalom** (six walls to weave through, a gate in every gap), **The Leap** (two
+jumps, over a pit and over a wall), **The Crate Run** (two crates to tow
+home) and **The Ice Sweep** (eight tokens round a frozen pond). A course asks
+for some of three things, and a car is home when it has done them all:
+
+- **gates**, driven through in order: the next one is bright and numbered,
+  and the last is the finish;
+- **crates**, hitched and towed to the base marked HOME;
+- **tokens**, driven over.
+
+Every car starts on the same spot with the same course to itself: its own
+crates, its own tokens. The other cars are ghosts, seen and driven through.
+Set the cars to **Just you** and the first choice on the menu becomes **Solo
+run**; with more, the rest are computer drivers; **Two players** share the
+screen; online it is the two of you. The fastest car home wins, and the
+others get fifteen seconds after it. Two minutes is the limit (**Settings**,
+Rules, Time trial).
+
+The time runs from GO, to the hundredth. Your best on each course, by the
+rules it was driven under, is kept on this machine and shown on the menu
+and at the finish. **R** starts the run again at once, in the middle of one
+or after it. A car that goes down a pit is back on the last gate it passed
+within a second, and the clock does not stop for it.
+
+Any arena can be run as a trial. One made for a fight has no course on it,
+so the trial there is two crates to bring home.
 
 The HUD says what to do next, and an arrow at the edge of the screen points
 at it with how far it is.
@@ -187,6 +219,24 @@ bounce off), and comes back 25 seconds after it blows. Every number is under
 **Settings**, Rules, Barrels. The computer drivers steer round them, and
 shoot one when you are parked beside it.
 
+### Zippers and ramps
+
+A **zipper** is a pad of yellow chevrons. Drive over it and it throws the
+car the way they point, and the engine pulls harder for a second or so
+after. **Lift off the accelerator as you cross it** and it is worth a good
+half more: a bigger kick and a longer burn ("PERFECT ZIP!"). It works from
+any side, so one met sideways shoves you sideways. The kick is **Settings**,
+Rules, Cars.
+
+A **ramp** throws a car into the air, if it is driven up the way its arrow
+points and fast enough to matter: the faster, the higher and further. In the
+air a car goes over rock, concrete, pits, oil, mines, barrels, bullets and
+the cars on the ground, and cannot steer, brake or be shot. A jump that is
+too low meets the wall's face as usual. Come down on top of rock and the car
+skids across it and drops off the far side. A good jump clears a wall a few
+tiles past the ramp, or a pit five tiles wide; a zipper before the ramp is
+how to get one.
+
 ### Keys
 
 | | One player | Left car | Right car |
@@ -218,6 +268,7 @@ B goes back, and left and right change a slider or the ◀ ▶ pickers.
 | F3 | network stats, online |
 | F11, or the corner button | full screen |
 | V | change the view: top-down, chase camera, cockpit (remembered) |
+| R | in a time trial on this machine: start the run again |
 | − and = (or the mouse wheel) | zoom the view out and in, during a match |
 | 0 | put the view back on the car, at the Display zoom |
 | Tab, held | see the whole arena |
@@ -263,7 +314,12 @@ ten kinds of ground including rock, concrete and pits. Place the two cars'
 starts (drag to aim them), the weapon spots, the gas spots and the shrines,
 and the spots the other ways to win use: tokens, crates, the red and blue
 bases, and control pads. **Barrels** (K) go anywhere, with a ring for
-their blast. An arena without them still plays every mode, with
+their blast. **Zippers** (Z) and **ramps** (J) are placed with a click and
+aimed with a drag, in fifteen-degree steps. **Trial gates** (O) make an arena
+a time-trial course: they are driven through in the order they are laid, each
+wears its number, and the last is the finish. Crate and token spots on a
+course are part of it too, and Test drive on an arena with gates runs it as a
+trial, alone. An arena without them still plays every mode, with
 stand-ins (tokens on the weapon and gas spots, bases at the starts, pads at
 the shrines and the middle).
 A mirror (left to right, top to bottom, four ways or turned half round) gives
@@ -387,6 +443,7 @@ Players on an older tab must reload after a deploy that moves
 | `src/sim/` | the simulation: arena, cars, fuel, weapons, pickups, wrecks and the clock. Deterministic (no clock, no `Math.random`, no `Math.sin`), so both machines compute the same match from the same seed and inputs. The cars are GameBase's racing rig, driving on the arena turned into a racing track's ground |
 | `src/sim/rules.ts` | every setting, with its range and default; the Rules page is built from it |
 | `src/sim/arena.ts`, `src/sim/arenas.ts` | the arena format and the five built-in arenas |
+| `src/sim/trials.ts` | the time-trial courses, painted from code like the arenas |
 | `src/bot.ts` | the computer driver |
 | `src/render/` | everything you see and hear. Reads the simulation, never changes it |
 | `src/render/three/` | the 3D views, in [three.js](https://threejs.org), on GameBase's `@ccllc/arcade/view3d`: the arena stood up into a mesh, the seven cars as models, and the two cameras. Loaded only when a 3D view is first asked for |

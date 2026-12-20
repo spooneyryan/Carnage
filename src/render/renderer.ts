@@ -17,9 +17,9 @@
 
 import { createViewCamera, type ViewCamera } from '@ccllc/arcade/render'
 import type { SpriteAsset } from '@ccllc/arcade/sprite'
-import { BASE_RADIUS, PAD_RADIUS, TILE, TPS, maxHp, objectiveFor, sameSide, teamOf, type Car, type GameEvent, type Objective, type PickupKind, type State } from '../sim/index.js'
+import { BASE_RADIUS, GATE_RADIUS, PAD_RADIUS, RAMP_LENGTH, RAMP_WIDTH, TILE, TPS, maxHp, objectiveFor, sameSide, teamOf, trialClock, type Car, type GameEvent, type Objective, type PickupKind, type State } from '../sim/index.js'
 import type { Workshop } from '../store.js'
-import { LIVERIES, PICKUP_LABELS, drawBarrel, drawBase, drawCar, drawCrate, drawFlag, drawMine, drawPad, drawPickup } from './art.js'
+import { LIVERIES, PICKUP_LABELS, drawBarrel, drawBase, drawCar, drawCrate, drawFlag, drawGate, drawMine, drawPad, drawPickup, drawRamp, drawZipper } from './art.js'
 
 /** A seat's colour: its side's, so teammates match and every car in a free-for-all has its own. */
 const paint = (state: State, seat: number): string => LIVERIES[teamOf(state, seat) % LIVERIES.length]!
@@ -240,6 +240,8 @@ export function createRenderer(): Renderer {
     handleEvents(events, state, views) {
       const mine = (seat: number) => views.some((view) => view.seat === seat)
       for (const event of events) {
+        // In a time trial each car has the course to itself: what another car picks up or drives through is its own business.
+        if (state.mode === 'trial' && PRIVATE_EVENTS.has(event.type) && 'seat' in event && !mine(event.seat)) continue
         switch (event.type) {
           case 'count':
             sounds.play('count', event.n === 0 ? 1 : 0.6)
@@ -383,6 +385,30 @@ export function createRenderer(): Renderer {
             shake(views, event.seat, 24)
             break
           }
+          case 'zip':
+            effects.float(event.x, event.y - 30, event.strong ? 'PERFECT ZIP!' : 'ZIP!', event.strong ? '#ffffff' : '#ffd23c')
+            effects.sparks(event.x, event.y, event.strong ? 16 : 8, '#ffd23c')
+            sounds.play('nitro', mine(event.seat) ? (event.strong ? 0.9 : 0.6) : loudness(views, state, event.x, event.y) * 0.5)
+            break
+          case 'jump':
+            sounds.play('grab', mine(event.seat) ? 0.6 : loudness(views, state, event.x, event.y) * 0.4)
+            break
+          case 'land':
+            for (let i = 0; i < 8; i += 1) effects.puff(event.x + (Math.random() - 0.5) * 40, event.y + (Math.random() - 0.5) * 40, 'smoke', (Math.random() - 0.5) * 160, (Math.random() - 0.5) * 160, 6)
+            sounds.play('crash', (mine(event.seat) ? 0.7 : loudness(views, state, event.x, event.y) * 0.6) * Math.min(1, event.speed / 500))
+            shake(views, event.seat, Math.min(12, event.speed / 45))
+            break
+          case 'gate':
+            effects.float(event.x, event.y - 40, event.gate === event.of ? 'FINISH' : `GATE ${event.gate}/${event.of}`, '#3cd8c8')
+            effects.sparks(event.x, event.y, 10, '#3cd8c8')
+            sounds.play('score', 0.5)
+            break
+          case 'finished': {
+            const car = state.cars[event.seat]
+            if (car) effects.float(car.rig.x, car.rig.y - 60, trialClock(event.ticks), '#ffffff')
+            sounds.play('score', 0.9)
+            break
+          }
           default:
             break
         }
@@ -499,20 +525,59 @@ export function createRenderer(): Renderer {
         const y1 = camera.bottom + TILE
         terrain?.draw(ctx, x0, y0, x1, y1, budget)
         effects.drawUnder(ctx)
-        drawWorld(ctx, state, alpha, time, x0, y0, x1, y1)
+        drawWorld(ctx, state, alpha, time, x0, y0, x1, y1, view.seat)
         effects.drawOver(ctx)
         ctx.restore()
 
         // The arrows go over the minimap: what they point at is often off in its corner.
         if (options.minimap && terrain) drawMinimap(ctx, state, view, terrain, cx, cy, halfW, halfH)
         drawNames(ctx, state, view, (seat) => poseAt(state, seat, alpha), cx, cy, zoom)
-        drawPointer(ctx, state, view, cx, cy, zoom)
+        // In a trial the other cars are not after you: nothing to point at.
+        if (state.mode !== 'trial') drawPointer(ctx, state, view, cx, cy, zoom)
         drawGoal(ctx, objectiveFor(state, view.seat), view, cx, cy, zoom, time)
         if (zoom < MARKER_ZOOM) drawMarkers(ctx, state, view, (seat) => poseAt(state, seat, alpha), cx, cy, zoom)
       }
 
-      function drawWorld(ctx: CanvasRenderingContext2D, state: State, alpha: number, t: number, x0: number, y0: number, x1: number, y1: number): void {
+      function drawWorld(ctx: CanvasRenderingContext2D, state: State, alpha: number, t: number, x0: number, y0: number, x1: number, y1: number, seat: number): void {
         const visible = (x: number, y: number, pad: number) => x > x0 - pad && x < x1 + pad && y > y0 - pad && y < y1 + pad
+        // A trial's crates and tokens are one car's each: this view shows its own.
+        const ours = (lane: number) => lane < 0 || lane === seat
+        for (const zipper of state.world.zippers) {
+          if (!visible(zipper.x, zipper.y, 60)) continue
+          ctx.save()
+          ctx.translate(zipper.x, zipper.y)
+          ctx.rotate(((zipper.angle ?? 0) * Math.PI) / 180)
+          drawZipper(ctx, t)
+          ctx.restore()
+        }
+        for (const ramp of state.world.ramps) {
+          if (!visible(ramp.x, ramp.y, 80)) continue
+          ctx.save()
+          ctx.translate(ramp.x, ramp.y)
+          ctx.rotate(((ramp.angle ?? 0) * Math.PI) / 180)
+          drawRamp(ctx, RAMP_LENGTH, RAMP_WIDTH)
+          ctx.restore()
+        }
+        if (state.trial) {
+          const done = state.cars[seat]?.gate ?? 0
+          state.trial.gates.forEach((gate, index) => {
+            if (!visible(gate.x, gate.y, GATE_RADIUS + 10)) return
+            ctx.save()
+            ctx.translate(gate.x, gate.y)
+            const last = index === state.trial!.gates.length - 1
+            drawGate(ctx, last ? 'FINISH' : String(index + 1), index < done ? 'done' : index === done ? 'next' : 'later', last, GATE_RADIUS, t)
+            ctx.restore()
+          })
+          if (state.trial.crates.length > 0) {
+            const base = state.world.bases[0]!
+            if (visible(base.x, base.y, BASE_RADIUS + 20)) {
+              ctx.save()
+              ctx.translate(base.x, base.y)
+              drawBase(ctx, seat, BASE_RADIUS, t, 'HOME')
+              ctx.restore()
+            }
+          }
+        }
         for (const slick of state.slicks) {
           if (!visible(slick.x, slick.y, 80)) continue
           const fade = Math.min(1, slick.life / 60)
@@ -547,7 +612,7 @@ export function createRenderer(): Renderer {
           ctx.restore()
         }
         for (const pickup of state.pickups) {
-          if (!visible(pickup.x, pickup.y, 50)) continue
+          if (!ours(pickup.lane) || !visible(pickup.x, pickup.y, 50)) continue
           ctx.save()
           ctx.translate(pickup.x, pickup.y + Math.sin(t * 3 + pickup.id) * 3)
           drawPickup(ctx, pickup.kind, t + pickup.id, pickup.shrine, workshop?.pickups[pickup.kind])
@@ -594,7 +659,7 @@ export function createRenderer(): Renderer {
         }
         // Tow lines, then the crates on them.
         for (const crate of state.crates) {
-          if (crate.carrier < 0) continue
+          if (crate.carrier < 0 || !ours(crate.lane)) continue
           let ax: number
           let ay: number
           if (crate.link === 0) {
@@ -619,7 +684,7 @@ export function createRenderer(): Renderer {
           ctx.stroke()
         }
         for (const crate of state.crates) {
-          if (!visible(crate.x, crate.y, 40)) continue
+          if (!ours(crate.lane) || !visible(crate.x, crate.y, 40)) continue
           ctx.save()
           ctx.translate(crate.x, crate.y)
           ctx.rotate(Math.atan2(crate.vy, crate.vx) * 0.15 + crate.id)
@@ -641,20 +706,37 @@ export function createRenderer(): Renderer {
           drawFlag(ctx, flag.seat, t + flag.seat)
           ctx.restore()
         }
-        for (const car of state.cars) {
+        // In a trial this view's own car goes on last, over the ghosts of the others.
+        const inOrder = state.mode === 'trial' ? [...state.cars].sort((a, b) => (a.seat === seat ? 1 : 0) - (b.seat === seat ? 1 : 0)) : state.cars
+        for (const car of inOrder) {
           if (!car.alive) continue
           const p = poseAt(state, car.seat, alpha)
           if (!visible(p.x, p.y, 80)) continue
           ctx.save()
-          ctx.translate(p.x, p.y)
+          // The other cars in a trial are there to be seen through, and driven through.
+          if (state.mode === 'trial' && car.seat !== seat) ctx.globalAlpha = 0.4
+          const high = car.rig.z
+          if (high > 0) {
+            // In the air: its shadow stays on the ground, and the car comes up toward the eye.
+            ctx.save()
+            ctx.translate(p.x + high * 0.25, p.y + high * 0.35)
+            ctx.rotate(p.heading)
+            ctx.fillStyle = `rgba(0, 0, 0, ${Math.max(0.12, 0.34 - high / 600)})`
+            ctx.beginPath()
+            ctx.ellipse(0, 0, 32 + high * 0.06, 18 + high * 0.04, 0, 0, Math.PI * 2)
+            ctx.fill()
+            ctx.restore()
+          }
+          ctx.translate(p.x, p.y - high * 0.3)
           ctx.rotate(p.heading)
+          if (high > 0) ctx.scale(1 + high / 420, 1 + high / 420)
           drawCar(ctx, {
             seat: teamOf(state, car.seat),
             model: car.model,
             paint: car.paint,
             steer: car.rig.steer,
             mod: car.mod,
-            nitro: car.nitroTicks > 0,
+            nitro: car.nitroTicks > 0 || car.zipTicks > 0,
             shield: car.shield > 0,
             brake: car.throttle === 0 && Math.hypot(car.rig.vx, car.rig.vy) > 40,
             sprite: onlineArt[car.seat] !== undefined ? onlineArt[car.seat]! : (carSprites[teamOf(state, car.seat)] ?? null),
@@ -855,6 +937,9 @@ function drawPointerAt(ctx: CanvasRenderingContext2D, state: State, foe: Car, vi
   ctx.fillText(`${metres} m`, px - Math.cos(angle) * 26, py - Math.sin(angle) * 26 + 4)
 }
 
+/** What only the car it happened to hears about in a time trial. */
+const PRIVATE_EVENTS: ReadonlySet<GameEvent['type']> = new Set(['pickup', 'hitched', 'loose', 'delivered', 'gate', 'zip', 'jump', 'land', 'finished', 'killed', 'respawn', 'wall'])
+
 const GOAL_WORDS: Record<Objective['what'], string> = { gas: 'GAS', token: 'TOKEN', crate: 'CRATE', home: 'HOME', flag: 'FLAG', pad: 'PAD', car: '', gate: 'GATE' }
 
 /**
@@ -931,7 +1016,32 @@ function drawMinimap(ctx: CanvasRenderingContext2D, state: State, view: View, te
   ctx.drawImage(terrain.map, x, y, width, height)
   ctx.imageSmoothingEnabled = true
   ctx.globalAlpha = 1
+  const ours = (lane: number) => lane < 0 || lane === view.seat
+  ctx.fillStyle = '#ffd23c'
+  for (const zipper of state.world.zippers) ctx.fillRect(x + zipper.x * k - 1.5, y + zipper.y * k - 1.5, 3, 3)
+  ctx.fillStyle = '#f08a2c'
+  for (const ramp of state.world.ramps) ctx.fillRect(x + ramp.x * k - 2, y + ramp.y * k - 2, 4, 4)
+  if (state.trial) {
+    const done = state.cars[view.seat]?.gate ?? 0
+    state.trial.gates.forEach((gate, index) => {
+      if (index < done) return
+      ctx.strokeStyle = index === done ? '#3cd8c8' : 'rgba(60, 216, 200, 0.45)'
+      ctx.lineWidth = index === done ? 2 : 1
+      ctx.beginPath()
+      ctx.arc(x + gate.x * k, y + gate.y * k, Math.max(3, GATE_RADIUS * k), 0, Math.PI * 2)
+      ctx.stroke()
+    })
+    if (state.trial.crates.length > 0) {
+      const base = state.world.bases[0]!
+      ctx.strokeStyle = paint(state, view.seat)
+      ctx.lineWidth = 2
+      ctx.beginPath()
+      ctx.arc(x + base.x * k, y + base.y * k, Math.max(4, BASE_RADIUS * k), 0, Math.PI * 2)
+      ctx.stroke()
+    }
+  }
   for (const pickup of state.pickups) {
+    if (!ours(pickup.lane)) continue
     ctx.fillStyle = pickup.shrine ? '#d77cff' : PICKUP_DOT[pickup.kind] ?? '#ffd23c'
     ctx.fillRect(x + pickup.x * k - 1.5, y + pickup.y * k - 1.5, 3, 3)
   }
@@ -953,6 +1063,7 @@ function drawMinimap(ctx: CanvasRenderingContext2D, state: State, view: View, te
     if (barrel.down === 0) ctx.fillRect(x + barrel.x * k - 1.5, y + barrel.y * k - 1.5, 3, 3)
   }
   for (const crate of state.crates) {
+    if (!ours(crate.lane)) continue
     ctx.fillStyle = '#c08a4a'
     ctx.fillRect(x + crate.x * k - 2, y + crate.y * k - 2, 4, 4)
   }
@@ -1090,7 +1201,7 @@ function drawOverlay3d(ctx: CanvasRenderingContext2D, state: State, eye: Project
     if (car.seat === view.seat || !car.alive) continue
     const at = poseOf(car.seat)
     const p = eye.toScreen(at.x, at.y, 58)
-    const foe = !sameSide(state, car.seat, view.seat)
+    const foe = state.mode !== 'trial' && !sameSide(state, car.seat, view.seat)
     if (inside(p, 20)) {
       ctx.fillStyle = paint(state, car.seat)
       ctx.strokeStyle = 'rgba(0,0,0,0.75)'

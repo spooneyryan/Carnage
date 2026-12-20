@@ -32,6 +32,20 @@ Items 9 to 13 are built: see "Built".
 
 Moved out of the list above when they were done.
 
+- **Time trials, zippers and ramps** (2026-12-19; not from the list). A
+  sixth mode: a short course against the clock, alone or with every car on
+  the same course to itself (its own crates and tokens, the others as
+  ghosts), through gates in order, home with crates, over tokens; best
+  times kept per course and rules, R to go again. Four courses in
+  `src/sim/trials.ts`. Zippers throw a car along their chevrons, harder off
+  the gas. Ramps are a patch of GameBase's racing track, which flies the
+  car; this game adds what a car in the air is over, and the skid across a
+  rock top. All three are spots in the arena format (a zipper and a ramp
+  carry an `angle`) with tools in the editor, drawn in all three views.
+  Not done: a ghost of your own best run to race, a medal time per course,
+  a board of times online, and sound of their own (they borrow the nitro,
+  grab, crash and score slots).
+
 - **3D views** (2026-12-19; not from the list). A chase camera and a cockpit
   beside the top-down view, on the same simulation: V in a match, the View
   button on a pad, the pause screen and Settings, Display. `src/render/three/`

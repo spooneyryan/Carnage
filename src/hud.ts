@@ -4,7 +4,7 @@
 
 import { mountHud, normalizeHud, type HudDefinition } from '@ccllc/arcade/hud'
 import { PICKUP_LABELS } from './render/art.js'
-import { LOW_FUEL, TPS, GUN_STYLES, carriedFlag, maxHp, modeInfo, modelOf, sameSide, scoreOf, sideCount, sideScore, teamOf, type Car, type State } from './sim/index.js'
+import { LOW_FUEL, TPS, GUN_STYLES, carriedFlag, maxHp, modeInfo, modelOf, objectiveFor, sameSide, scoreOf, sideCount, sideScore, teamOf, trialClock, trialProgress, trialTicks, type Car, type State } from './sim/index.js'
 
 function carnageHud(seat: number): HudDefinition {
   const accent = seat === 0 ? '#ff6a5a' : '#5aa8ff'
@@ -70,6 +70,16 @@ function goalLine(state: State, seat: number): string {
       if (!mine.home) return 'Your flag is down: touch it to send it home'
       return 'Take their flag back to your base'
     }
+    case 'trial': {
+      if (car.finish >= 0) return state.cars.length > 1 ? 'Home! Waiting for the others' : 'Home!'
+      const goal = objectiveFor(state, seat)
+      const done = trialProgress(state, car)
+      if (!goal) return ''
+      if (goal.what === 'gate') return done.gates[0] + 1 >= done.gates[1] ? 'To the finish!' : `Through gate ${done.gates[0] + 1} of ${done.gates[1]}`
+      if (goal.what === 'token') return `Grab the tokens · ${done.tokens[1] - done.tokens[0]} left`
+      if (goal.what === 'home') return `Towing ${car.towing} · take ${car.towing > 1 ? 'them' : 'it'} home`
+      return car.towing > 0 ? `Towing ${car.towing} · hitch the next crate` : 'Drive over a crate to hitch it'
+    }
     case 'bases': {
       const side = teamOf(state, seat)
       const held = state.pads.filter((pad) => pad.owner === side).length
@@ -94,6 +104,16 @@ function scoreLine(state: State, seat: number, foeName: string): string {
   const info = modeInfo(state.mode)
   const to = `to ${info.target(state.rules)}`
   const car = state.cars[seat]!
+  if (state.mode === 'trial') {
+    // The running time, then how far through each kind of thing the course asks for.
+    const done = trialProgress(state, car)
+    const parts = [trialClock(trialTicks(state, car))]
+    if (done.gates[1] > 0) parts.push(`Gate ${done.gates[0]}/${done.gates[1]}`)
+    if (done.crates[1] > 0) parts.push(`Crates ${done.crates[0]}/${done.crates[1]}`)
+    if (done.tokens[1] > 0) parts.push(`Tokens ${done.tokens[0]}/${done.tokens[1]}`)
+    return parts.join(' · ')
+  }
+  if (state.cars.length < 2) return `${info.unit} ${scoreOf(state, car)} · ${to}`
   if (state.cars.length === 2) {
     const foe = state.cars[1 - seat]!
     return foeName
@@ -141,16 +161,18 @@ export function createViewHud(parent: HTMLElement, seat: number): ViewHud {
       if (tank && tank.fuel > LOW_FUEL) lowSince[seat] = -1
       else if (tank && tank.fuel > 0 && lowSince[seat]! < 0) lowSince[seat] = state.tick
       const car = state.cars[seat]
-      const foe = state.cars.find((other) => other.seat !== seat)
-      if (!car || !foe) return
+      if (!car) return
+      const trial = state.mode === 'trial'
       const seconds = car.modTicks / TPS
-      const gun = car.mod === 'none' ? GUN_STYLES[modelOf(car.model).gun].name : `${PICKUP_LABELS[car.mod]} ${Math.ceil(seconds)}s`
+      // A trial has no shooting in it.
+      const gun = trial ? '—' : car.mod === 'none' ? GUN_STYLES[modelOf(car.model).gun].name : `${PICKUP_LABELS[car.mod]} ${Math.ceil(seconds)}s`
       const special = car.special === 'none' ? '—' : `${PICKUP_LABELS[car.special]} ×${car.charges}`
       let message = note
       if (!message) {
         if (state.countdown > 0) message = String(Math.ceil(state.countdown / TPS))
         else if (state.tick - 3 * TPS < 40 && state.tick >= 3 * TPS) message = 'GO!'
-        else if (!car.alive) message = `Wrecked · back in ${Math.ceil(car.respawn / TPS)}`
+        else if (trial && car.finish >= 0) message = `Home in ${trialClock(trialTicks(state, car))}`
+        else if (!car.alive) message = trial ? 'Wrecked' : `Wrecked · back in ${Math.ceil(car.respawn / TPS)}`
         else if (car.fuel <= 0 && car.fumes <= 0) message = 'Out of gas!'
         else if (car.fuel <= 0 && car.fumes > (state.rules.fumesSeconds - 2.5) * TPS) message = 'Running on fumes!'
         else if (car.fuel > 0 && car.fuel <= LOW_FUEL && state.tick - lowSince[seat]! < 2.5 * TPS) message = 'Low on gas!'

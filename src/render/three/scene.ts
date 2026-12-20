@@ -16,8 +16,8 @@
 import * as THREE from 'three'
 import { burstFrame } from '@ccllc/arcade/burst'
 import type { SpriteAsset } from '@ccllc/arcade/sprite'
-import { BASE_RADIUS, GROUND, PAD_RADIUS, TILE, TPS, modelOf, teamOf, type ArenaWorld, type Car, type PickupKind, type State } from '../../sim/index.js'
-import { LIVERIES, PAINTS, coloursOf, drawBase, drawPad, drawPickup } from '../art.js'
+import { BASE_RADIUS, GATE_RADIUS, GROUND, PAD_RADIUS, RAMP_LENGTH, RAMP_WIDTH, TILE, TPS, modelOf, teamOf, type ArenaWorld, type Car, type PickupKind, type State } from '../../sim/index.js'
+import { LIVERIES, PAINTS, coloursOf, drawBase, drawGate, drawPad, drawPickup, drawZipper } from '../art.js'
 import type { Effects } from '../effects.js'
 import type { View } from '../renderer.js'
 import {
@@ -33,7 +33,7 @@ import {
   type GroundPicture,
 } from '@ccllc/arcade/view3d'
 import { buildCar, setGun, type CarRig } from './cars.js'
-import { PIT_DEPTH, PIT_KIND, buildHeights, buildWalls, terrainOf } from './ground.js'
+import { PIT_DEPTH, PIT_KIND, RAMP_RISE, buildHeights, buildWalls, rampRise, terrainOf } from './ground.js'
 import { CHASE_DISTANCE, type Pose } from './rig.js'
 
 export type View3d = 'chase' | 'cockpit'
@@ -275,9 +275,36 @@ function weather(world: ArenaWorld): { zenith: string; horizon: string; sun: str
 
 // -- the scene -------------------------------------------------------------------------
 
+/** In a time trial, how close another car has to be to a view's own before it is left out of that view. */
+const GHOST_CLEAR = 130
+
 interface CarEntry {
   rig: CarRig
   key: string
+  /** How far off the ground it is drawn, and how far its nose is up: both eased, so a landing is not a snap. */
+  lift: number
+  pitch: number
+}
+
+/** A ramp at the origin, rising along +x: the slope, the drop behind its lip and its two sides. */
+function rampGeometry(): THREE.BufferGeometry {
+  const l = RAMP_LENGTH / 2
+  const w = RAMP_WIDTH / 2
+  const h = RAMP_RISE
+  const corners = {
+    a: [-l, 0, -w], b: [-l, 0, w], c: [l, 0, -w], d: [l, 0, w], e: [l, h, -w], f: [l, h, w],
+  } as const
+  const faces: (keyof typeof corners)[][] = [
+    ['a', 'b', 'f'], ['a', 'f', 'e'], // the slope
+    ['c', 'e', 'f'], ['c', 'f', 'd'], // the drop
+    ['a', 'e', 'c'], ['b', 'd', 'f'], // the sides
+  ]
+  const points: number[] = []
+  for (const face of faces) for (const corner of face) points.push(...corners[corner])
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3))
+  geometry.computeVertexNormals()
+  return geometry
 }
 
 export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
@@ -340,7 +367,18 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
     barrelBand: solid(0xf2c230, { roughness: 0.6 }),
     pulse: basic(0x7ad8ff, { transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }),
     rope: new THREE.LineBasicMaterial({ color: 0x2a1d10 }),
+    ramp: solid(0xb9ab8c, { roughness: 0.9, side: THREE.DoubleSide }),
+    rampLip: basic(0xf2c230),
   }
+  const rampShape = rampGeometry()
+
+  // Things a time trial gives one car each, hidden from the views of the others: see showFor.
+  const laned: { thing: THREE.Object3D; lane: number }[] = []
+  const ropeRuns: { lane: number; start: number; count: number }[] = []
+  /** A trial's gates: one faint ring each, painted once, and a bright one with a beam on each view's next. */
+  const gateMarks: GroundPicture[] = []
+  let gatesFor: State['trial'] = null
+  const nextMarks = new Map<number, { picture: GroundPicture; beam: THREE.Mesh }>()
   const sideCache = new Map<string, THREE.MeshBasicMaterial>()
   const sidePaint = (colour: string): THREE.MeshBasicMaterial => {
     let found = sideCache.get(colour)
@@ -517,6 +555,21 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
     arena.add(walls)
     arenaOwned.push(walls.geometry, wallMaterial)
 
+    // Ramps: a wedge each, with a yellow lip to see it by.
+    for (const ramp of world.ramps) {
+      const group = new THREE.Group()
+      const wedge = mesh(rampShape, paints.ramp, true)
+      wedge.receiveShadow = true
+      const lip = mesh(unit.box, paints.rampLip)
+      lip.scale.set(5, 2.5, RAMP_WIDTH)
+      lip.position.set(RAMP_LENGTH / 2 - 2.5, RAMP_RISE + 0.4, 0)
+      lip.rotation.z = Math.atan2(RAMP_RISE, RAMP_LENGTH)
+      group.add(wedge, lip)
+      group.position.set(ramp.x, 0, ramp.y)
+      group.rotation.y = -((ramp.angle ?? 0) * Math.PI) / 180
+      arena.add(group)
+    }
+
     stage.weather(weather(world))
     // One shadow map over the whole arena.
     stage.fitShadow(0, 0, world.width, world.height, 300)
@@ -564,7 +617,7 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
         const rig = buildCar(car.model, coloursOf(team, car.paint), LIVERIES[team % LIVERIES.length]!, painted, sprite)
         rig.group.rotation.order = 'YXZ'
         things.add(rig.group)
-        entry = { rig, key }
+        entry = { rig, key, lift: 0, pitch: 0 }
         cars.set(car.seat, entry)
       }
       const rig = entry.rig
@@ -575,17 +628,25 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
       const s = Math.sin(pose.heading)
       const forward = car.rig.vx * c + car.rig.vy * s
       const speed = Math.hypot(car.rig.vx, car.rig.vy)
-      rig.group.position.set(pose.x, 0, pose.y)
+      // Off a ramp it is as high as the simulation has it, and never inside the rock it is over; on one, it climbs the slope.
+      const flying = car.rig.z > 0
+      const slope = flying ? 0 : rampRise(state.world, pose.x, pose.y)
+      const lift = flying ? Math.max(car.rig.z, terrainOf(state.world).heightAt(pose.x, pose.y)) : slope
+      const pitch = flying ? Math.max(-0.3, Math.min(0.36, car.rig.vz / 1500)) : slope > 0 ? Math.atan2(RAMP_RISE, RAMP_LENGTH) : 0
+      const ease = dt > 0 ? Math.min(1, dt * 20) : 0
+      entry.lift += (lift - entry.lift) * ease
+      entry.pitch += (pitch - entry.pitch) * Math.min(1, ease * 0.6)
+      rig.group.position.set(pose.x, entry.lift, pose.y)
       // The body leans out of a corner, a little.
       const lean = Math.max(-1, Math.min(1, (car.rig.steer * forward) / 500)) * 0.07
-      rig.group.rotation.set(-lean, -pose.heading, 0)
+      rig.group.rotation.set(-lean, -pose.heading, entry.pitch)
       for (const pivot of rig.steered) pivot.rotation.y = -car.rig.steer
       for (const wheel of rig.wheels) wheel.mesh.rotation.z -= (forward * dt) / wheel.radius
       rig.brake.emissiveIntensity = car.throttle === 0 && speed > 40 ? 3 : 0.25
       setGun(rig, modelOf(car.model).gun, car.mod)
       const rotary = rig.mount.getObjectByName('rotary')
       if (rotary) rotary.rotation.x += dt * 26
-      rig.nitro.visible = car.nitroTicks > 0
+      rig.nitro.visible = car.nitroTicks > 0 || car.zipTicks > 0
       if (rig.nitro.visible) rig.nitro.scale.setScalar(0.8 + Math.random() * 0.45)
       rig.shield.visible = car.shield > 0
       if (rig.shield.visible) (rig.shield.material as THREE.MeshBasicMaterial).opacity = 0.2 + 0.1 * Math.sin(frame.time * 18)
@@ -603,9 +664,11 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
     const t = time
 
     // Pickups: a card that bobs, and a pool of its colour on the ground under it.
+    laned.length = 0
     pickups.begin()
     for (const pickup of state.pickups) {
       const card = pickups.next()
+      if (pickup.lane >= 0) laned.push({ thing: card, lane: pickup.lane })
       card.material = iconFor(pickup.kind, pickup.shrine, frame.pickupArt(pickup.kind))
       card.position.set(pickup.x, 30 + Math.sin(t * 3 + pickup.id) * 4, pickup.y)
       card.scale.setScalar(pickup.shrine ? 78 : 64)
@@ -679,8 +742,10 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
     // Crates, and the lines they are towed on.
     crates.begin()
     let rope = 0
+    ropeRuns.length = 0
     for (const crate of state.crates) {
       const made = crates.next()
+      if (crate.lane >= 0) laned.push({ thing: made, lane: crate.lane })
       made.position.set(crate.x, 0, crate.y)
       made.rotation.y = -(Math.atan2(crate.vy, crate.vx) * 0.15 + crate.id)
       const skirt = made.getObjectByName('skirt') as THREE.Mesh
@@ -699,7 +764,11 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
         ax = ahead.x
         ay = ahead.y
       }
-      ropePoints.set([ax, 9, ay, crate.x, 12, crate.y], rope * 6)
+      const lift = cars.get(crate.carrier)?.lift ?? 0
+      ropePoints.set([ax, 9 + (crate.link === 0 ? lift : 0), ay, crate.x, 12, crate.y], rope * 6)
+      const run = ropeRuns[ropeRuns.length - 1]
+      if (run && run.lane === crate.lane) run.count += 1
+      else ropeRuns.push({ lane: crate.lane, start: rope, count: 1 })
       rope += 1
     }
     crates.end()
@@ -719,7 +788,7 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
       beam.material = beamPaint(colour)
       if (flag.carrier >= 0) {
         const p = frame.poseAt(flag.carrier)
-        made.position.set(p.x, (cars.get(flag.carrier)?.rig.roof ?? 22) - 4, p.y)
+        made.position.set(p.x, (cars.get(flag.carrier)?.rig.roof ?? 22) - 4 + (cars.get(flag.carrier)?.lift ?? 0), p.y)
         made.scale.setScalar(0.8)
       } else {
         made.position.set(flag.x, 0, flag.y)
@@ -742,6 +811,60 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
         beam.position.set(base.x, 200, base.y)
         beam.scale.set(26, 400, 26)
       })
+    }
+    // Zippers: their chevrons run, so they are painted every frame.
+    for (const zipper of state.world.zippers) {
+      const picture = pictureFor(104)
+      picture.mesh.position.set(zipper.x, 0.3, zipper.y)
+      picture.paint((ctx) => {
+        ctx.rotate(((zipper.angle ?? 0) * Math.PI) / 180)
+        drawZipper(ctx, t)
+      })
+    }
+    // A trial's gates: a faint ring on each, and on each view's next a bright one under a beam.
+    const trial = state.trial
+    if (gatesFor !== trial) {
+      for (const mark of gateMarks.splice(0)) {
+        things.remove(mark.mesh)
+        mark.dispose()
+      }
+      gatesFor = trial
+      trial?.gates.forEach((gate, index) => {
+        const mark = createGroundPicture(THREE, GATE_RADIUS * 2 + 12)
+        mark.mesh.position.set(gate.x, 0.25, gate.y)
+        const last = index === trial.gates.length - 1
+        mark.paint((ctx) => drawGate(ctx, last ? 'FINISH' : String(index + 1), 'later', last, GATE_RADIUS, 0))
+        things.add(mark.mesh)
+        gateMarks.push(mark)
+      })
+    }
+    nextMarks.clear()
+    if (trial) {
+      for (const view of frame.views) {
+        const done = state.cars[view.seat]?.gate ?? 0
+        const gate = trial.gates[done]
+        if (!gate) continue
+        const last = done === trial.gates.length - 1
+        const picture = pictureFor(GATE_RADIUS * 2 + 12)
+        picture.mesh.position.set(gate.x, 0.35, gate.y)
+        picture.paint((ctx) => drawGate(ctx, last ? 'FINISH' : String(done + 1), 'next', last, GATE_RADIUS, t))
+        const beam = beams.next()
+        beam.material = beamPaint(last ? '#ffffff' : '#3cd8c8')
+        beam.position.set(gate.x, 130, gate.y)
+        beam.scale.set(GATE_RADIUS - 4, 260, GATE_RADIUS - 4)
+        nextMarks.set(view.seat, { picture, beam })
+      }
+      if (trial.crates.length > 0) {
+        const base = state.world.bases[0]!
+        const seat = frame.views[0]?.seat ?? 0
+        const picture = pictureFor(BASE_RADIUS * 2 + 24)
+        picture.mesh.position.set(base.x, 0.3, base.y)
+        picture.paint((ctx) => drawBase(ctx, seat, BASE_RADIUS, t, 'HOME'))
+        const beam = beams.next()
+        beam.material = beamPaint(LIVERIES[seat % LIVERIES.length]!)
+        beam.position.set(base.x, 200, base.y)
+        beam.scale.set(26, 400, 26)
+      }
     }
     const need = Math.max(1, state.rules.captureSeconds * TPS)
     for (const pad of state.pads) {
@@ -808,6 +931,34 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
     billboards.end()
   }
 
+  /**
+   * What one view sees of a time trial: its own crates and tokens, the gates
+   * it has still to pass, and the bright ring on its own next one. Every view
+   * is drawn from the one scene, so this is set before each.
+   */
+  function showFor(state: State, seat: number): void {
+    for (const entry of laned) entry.thing.visible = entry.lane === seat
+    if (!state.trial) return
+    // The other cars pass through this one: one that is on top of it is not drawn, so a driver sees their own.
+    const own = state.cars[seat]
+    for (const car of state.cars) {
+      const entry = cars.get(car.seat)
+      if (!entry) continue
+      const near = own !== undefined && car.seat !== seat && Math.hypot(car.rig.x - own.rig.x, car.rig.y - own.rig.y) < GHOST_CLEAR
+      entry.rig.group.visible = car.alive && !near
+    }
+    const done = state.cars[seat]?.gate ?? 0
+    gateMarks.forEach((mark, index) => {
+      mark.mesh.visible = index > done
+    })
+    for (const [owner, mark] of nextMarks) {
+      mark.picture.mesh.visible = owner === seat
+      mark.beam.visible = owner === seat
+    }
+    const run = ropeRuns.find((found) => found.lane === seat)
+    ropeGeometry.setDrawRange(run ? run.start * 2 : 0, run ? run.count * 2 : 0)
+  }
+
   /** Point a view's camera: behind its car, or in its driver's seat. */
   function aim(frame: Frame3d, view: View, camera: THREE.PerspectiveCamera): void {
     const { state, dt } = frame
@@ -820,13 +971,18 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
     const look = frame.lookOf(view.seat)
     // A tall, narrow view (half a split screen) needs a wider lens to see as much to each side.
     const widen = view.w / Math.max(1, view.h) < 1.1 ? 10 : 0
+    // The camera goes up with the car, off a ramp.
+    const lift = car.alive ? (cars.get(view.seat)?.lift ?? 0) : 0
+    const raised = (shot: ReturnType<FollowCamera['shot']>): ReturnType<FollowCamera['shot']> => ({ ...shot, h: shot.h + lift, th: shot.th + lift })
     if (frame.view === 'cockpit') {
       const eye = cars.get(view.seat)?.rig.eye ?? { x: 0, h: 22 }
-      stage.aimAt(camera, follow.shot('cockpit', { eye }), Math.max(48, Math.min(96, (76 + widen) / Math.sqrt(look))))
+      stage.aimAt(camera, raised(follow.shot('cockpit', { eye })), Math.max(48, Math.min(96, (76 + widen) / Math.sqrt(look))))
     } else {
       const distance = CHASE_DISTANCE / Math.max(0.3, frame.zoom * look)
-      const heightAt = terrainOf(state.world).heightAt
-      stage.aimAt(camera, follow.shot('chase', { distance, heightAt }), 60 + widen + (car.alive && car.nitroTicks > 0 ? 6 : 0))
+      // What stands in the camera's way is what stands higher than the car does: from up on a rock, the rock is the floor.
+      const terrain = terrainOf(state.world)
+      const heightAt = lift > 0 ? (x: number, y: number): number => Math.max(0, terrain.heightAt(x, y) - lift) : terrain.heightAt
+      stage.aimAt(camera, raised(follow.shot('chase', { distance, heightAt })), 60 + widen + (car.alive && (car.nitroTicks > 0 || car.zipTicks > 0) ? 6 : 0))
     }
   }
 
@@ -881,6 +1037,7 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
         dt,
         shadows: frame.shadows,
         before(rect) {
+          showFor(state, views[rects.indexOf(rect)]!.seat)
           if (frame.view !== 'cockpit') return
           // From the driver's seat, the glass and the cage round it are not in the way.
           const own = cars.get(views[rects.indexOf(rect)]!.seat)
@@ -906,6 +1063,8 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
       for (const thing of arenaOwned.splice(0)) thing.dispose()
       for (const entry of cars.values()) entry.rig.dispose()
       for (const picture of pictures) picture.dispose()
+      for (const mark of gateMarks) mark.dispose()
+      rampShape.dispose()
       stage.dispose()
     },
   }
