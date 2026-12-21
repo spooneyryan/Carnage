@@ -119,11 +119,13 @@ online too, where the host's arena is sent like any other.
 ### Wraparound
 
 The switch in the corner of the arena's picture on the menu (**Wraparound:
-off / on**) takes down the wall round the arena. Drive off one edge and you
-come on at the opposite one, as fast and facing the same way, and so does
-everything else: bullets, missiles, a blast, the crates on your tow line.
-Rock that is not part of the outer wall stays where it is, and is met from
-the other side too.
+off / both ways / side to side / top to bottom**; each click is the next)
+takes down the wall round the arena. Drive off one edge and you come on at
+the opposite one, as fast and facing the same way, and so does everything
+else: bullets, missiles, a blast, the crates on your tow line. Side to side,
+only the left and right walls come down and the top and bottom stand; top
+to bottom, the other way round. Rock that is not part of the outer wall
+stays where it is, and is met from the other side too.
 
 It works on every arena, built-in, generated and your own, in every mode
 and in all three views. The nearest way to something may be across an edge:

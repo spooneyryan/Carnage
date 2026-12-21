@@ -37,15 +37,19 @@ Moved out of the list above when they were done.
   and the arena is a torus, so a car, a bullet, a missile, a blast or a tow
   line that goes off one edge comes on at the opposite one. On every arena
   and in every mode; the top-down view, both 3D views, the minimap, the
-  arrows and the computer cars all take the short way. Not done: tried
-  online in a browser (the rule travels in the host's setup like the others,
-  and the tests run it through the same simulation); a wheel that is past
-  the edge reads the arena's base ground until the car's middle is across,
-  whatever is painted on the far side; in 3D, shadows stop 1400 px past an
-  edge and the picture ends one arena further out, in the haze; an arena
-  whose wall has gaps in it already keeps the rock between them, since only
-  rings that are solid all the way round are taken down; and there is no
-  wrapping one way only (left and right but not top and bottom).
+  arrows and the computer cars all take the short way.
+  Then (2026-12-20): it wraps one way only if asked (side to side, or top
+  to bottom, with the other two walls standing); the ground near each edge
+  that wraps is on the track again past the opposite one, so a wheel over
+  the edge reads what is painted there; and in 3D the shadow map is fitted
+  round each view's own car and drawn for each view, so shadows have no
+  edge and are right in both halves of a split screen. Tried in a browser:
+  split screen at the seams in the top-down and chase views, and an online
+  match in two tabs, whose cars were the same to the thousandth of a pixel
+  on every tick through a crossing and a crash. Not done: the 3D picture
+  ends one arena past an edge, in the haze; and an arena whose wall has
+  gaps in it already keeps the rock between them, since only rings (or
+  sides) that are solid from end to end are taken down.
 
 - **Generated arenas, mirrored** (2026-12-19; not from the list). An arena
   from a seed (`src/sim/generate.ts`), painted through a mirror: turned half
