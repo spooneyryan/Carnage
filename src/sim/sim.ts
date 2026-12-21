@@ -568,7 +568,7 @@ function takeModel(state: State, car: Car, model: number): void {
 
 export function createMatch(seed: number, setup: MatchSetupLike, world?: ArenaWorld): State {
   const rules = normalizeRules(setup.rules)
-  const arena = world ?? buildArena(setup.arena, { wrap: rules.wrap > 0 })
+  const arena = world ?? buildArena(setup.arena, { wrap: rules.wrap })
   // The hard ceiling on any car's speed, nitro and all: 1800 up to a top speed of 2×, rising with it past that.
   const maxSpeed = Math.max(1800, 900 * rules.carSpeed)
   const feel = normalizeRacingFeel({ preset: 'stadium', maxSpeed, maxYaw: 12, wallBounce: 0.35, wallFriction: 0.25, carBounce: 0.4, spinTicks: 60, gravity: 1400 })
@@ -983,13 +983,10 @@ function collideSolids(rig: RacingCarState, tune: RacingTune, world: ArenaWorld,
       let py = 0
       for (let row = r0; row <= r1; row += 1) {
         for (let col = c0; col <= c1; col += 1) {
-          if (world.wrap) {
-            // The tile across the edge is the one on the far side; where it stands is still beside the car.
-            if (world.solid[(((row % world.rows) + world.rows) % world.rows) * world.cols + (((col % world.cols) + world.cols) % world.cols)] !== 1) continue
-          } else {
-            if (col < 0 || row < 0 || col >= world.cols || row >= world.rows) continue
-            if (world.solid[row * world.cols + col] !== 1) continue
-          }
+          // Across an edge that wraps, the tile is the one on the far side; where it stands is still beside the car.
+          // Past an edge that does not, there is none: the track's own wall is there.
+          const at = tileAt(world, (col + 0.5) * TILE, (row + 0.5) * TILE)
+          if (at < 0 || world.solid[at] !== 1) continue
           const x0 = col * TILE
           const y0 = row * TILE
           const qx = cx < x0 ? x0 : cx > x0 + TILE ? x0 + TILE : cx

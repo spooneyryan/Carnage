@@ -9,7 +9,7 @@
 // the pairing token: two builds that disagree about the rules refuse to pair
 // rather than desync.
 
-export const RULES_VERSION = 11
+export const RULES_VERSION = 12
 
 export interface RuleSpec {
   key: keyof Rules
@@ -21,6 +21,8 @@ export interface RuleSpec {
   default: number
   unit?: string
   help?: string
+  /** A rule with a few values, each a word rather than a number: the name of each, from `min` up. */
+  names?: readonly string[]
 }
 
 export interface Rules {
@@ -88,7 +90,7 @@ export interface Rules {
   captureSeconds: number
   zipperKick: number
   trialLimit: number
-  /** 1 for a wraparound arena: off one edge and on at the other. */
+  /** A wraparound arena, off one edge and on at the other: 0 no, 1 both ways, 2 side to side, 3 top to bottom. */
   wrap: number
 }
 
@@ -97,7 +99,7 @@ export const RULE_SPECS: readonly RuleSpec[] = [
   { key: 'timeLimit', label: 'Time limit', group: 'Match', min: 0, max: 30, step: 1, default: 6, unit: 'min', help: '0 for none. At the whistle the higher score wins; a tie plays on to the next point.' },
   { key: 'maxHealth', label: 'Armour', group: 'Match', min: 20, max: 400, step: 10, default: 100 },
   { key: 'respawnSeconds', label: 'Respawn wait', group: 'Match', min: 1, max: 10, step: 0.5, default: 3, unit: 's' },
-  { key: 'wrap', label: 'Wraparound', group: 'Match', min: 0, max: 1, step: 1, default: 0, help: 'The wall round the arena comes down: drive, shoot or tow off one edge and you come on at the opposite one. Rock that is not part of that wall stays.' },
+  { key: 'wrap', label: 'Wraparound', group: 'Match', min: 0, max: 3, step: 1, default: 0, names: ['Off', 'Both ways', 'Side to side', 'Top to bottom'], help: 'The wall round the arena comes down: drive, shoot or tow off one edge and you come on at the opposite one. Side to side, only the left and right walls come down; top to bottom, only the top and bottom. Rock that is not part of that wall stays.' },
 
   { key: 'startFuel', label: 'Starting fuel', group: 'Fuel', min: 10, max: 100, step: 5, default: 100, unit: '%' },
   { key: 'throttleBurn', label: 'Burn on the gas', group: 'Fuel', min: 0, max: 10, step: 0.1, default: 2.4, unit: '%/s', help: 'A full tank on the floor lasts 100 ÷ (this + idle) seconds.' },

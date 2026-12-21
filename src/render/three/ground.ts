@@ -25,20 +25,42 @@ export const PIT_DEPTH = TILE_TERRAIN_DEFAULTS.pitDepth
 /** How each ground kind stands: rock is a mound, concrete a block, a pit a hole. */
 const STANDS: readonly TileStand[] = GROUND.map((kind) => (kind.char === '#' ? 'mound' : kind.char === 'c' ? 'block' : kind.char === 'p' ? 'pit' : 'floor'))
 
-type Grid = Pick<ArenaWorld, 'cols' | 'rows' | 'cells'> & { wrap?: boolean }
+type Grid = Pick<ArenaWorld, 'cols' | 'rows' | 'cells'> & { wrap?: boolean; wrapsX?: boolean; wrapsY?: boolean }
+
+/** Which ways a grid wraps: a wraparound one without `wrapsX` and `wrapsY` wraps both. */
+const across = (world: Grid): { x: boolean; y: boolean } => ({ x: Boolean(world.wrap) && world.wrapsX !== false, y: Boolean(world.wrap) && world.wrapsY !== false })
+
+const ROCK = GROUND.findIndex((kind) => kind.char === '#')
 
 /**
- * A wraparound arena three times over each way: itself in the middle and
- * itself again on every side, which is what is seen past its edges. Built
- * as one map so rock that crosses an edge is one piece of rock, with a face
- * wherever it meets open ground and none where it meets itself.
+ * How a wraparound arena's terrain is laid out: three times over along each
+ * way it wraps (itself in the middle and again on each side, which is what
+ * is seen past those edges), and along a way it does not wrap, a rim of rock
+ * as deep as GameBase's on each side, as a walled arena has.
+ */
+function layout(world: Grid): { x: { copies: number; pad: number }; y: { copies: number; pad: number } } {
+  const ways = across(world)
+  return { x: ways.x ? { copies: 3, pad: 0 } : { copies: 1, pad: RIM_TILES }, y: ways.y ? { copies: 3, pad: 0 } : { copies: 1, pad: RIM_TILES } }
+}
+
+/**
+ * A wraparound arena laid out as `layout` says, as one map, so rock that
+ * crosses an edge is one piece of rock, with a face wherever it meets open
+ * ground and none where it meets itself.
  */
 function tiled(world: Grid): Grid {
-  const cols = world.cols * 3
-  const rows = world.rows * 3
-  const cells = new Uint8Array(cols * rows)
+  const { x, y } = layout(world)
+  const cols = world.cols * x.copies + x.pad * 2
+  const rows = world.rows * y.copies + y.pad * 2
+  const cells = new Uint8Array(cols * rows).fill(ROCK)
   for (let row = 0; row < rows; row += 1) {
-    for (let col = 0; col < cols; col += 1) cells[row * cols + col] = world.cells[(row % world.rows) * world.cols + (col % world.cols)]!
+    const r = row - y.pad
+    if (r < 0 || r >= world.rows * y.copies) continue
+    for (let col = 0; col < cols; col += 1) {
+      const c = col - x.pad
+      if (c < 0 || c >= world.cols * x.copies) continue
+      cells[row * cols + col] = world.cells[(r % world.rows) * world.cols + (c % world.cols)]!
+    }
   }
   return { cols, rows, cells }
 }
@@ -59,16 +81,24 @@ export function terrainOf(world: Grid): TileTerrain {
   return found
 }
 
-/** Where the terrain's mesh goes: at the arena's own corner, or one arena before it when it is a wraparound arena built three times over. */
-export const wallsOrigin = (world: Grid): { x: number; y: number } => (world.wrap ? { x: -world.cols * TILE, y: -world.rows * TILE } : { x: 0, y: 0 })
+/** Where the terrain's mesh goes: at the arena's own corner, or for a wraparound arena, one arena before it each way it wraps and a rim before it each way it does not. */
+export function wallsOrigin(world: Grid): { x: number; y: number } {
+  if (!world.wrap) return { x: 0, y: 0 }
+  const { x, y } = layout(world)
+  return { x: -(x.copies === 3 ? world.cols : x.pad) * TILE, y: -(y.copies === 3 ? world.rows : y.pad) * TILE }
+}
 
 /** The height of the top of the tile under a point. Past the edge of a walled arena that is its rim; of a wraparound one, its far side. */
 function topAt(world: Grid, x: number, y: number): number {
   if (!world.wrap) return terrainOf(world).heightAt(x, y)
   const width = world.cols * TILE
   const height = world.rows * TILE
-  // Looked up in the middle one of the three.
-  return terrainOf(world).heightAt(x - Math.floor(x / width) * width + width, y - Math.floor(y / height) * height + height)
+  const ways = across(world)
+  const origin = wallsOrigin(world)
+  // Along a way it wraps, looked up in the middle one of the three.
+  const lx = ways.x ? x - Math.floor(x / width) * width : x
+  const ly = ways.y ? y - Math.floor(y / height) * height : y
+  return terrainOf(world).heightAt(lx - origin.x, ly - origin.y)
 }
 
 /** The highest a tile's top stands, one number per arena tile, 0 for open ground. */

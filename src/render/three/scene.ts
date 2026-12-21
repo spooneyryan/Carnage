@@ -222,7 +222,7 @@ function groundMaterial(world: ArenaWorld, anisotropy: number): { material: THRE
     shader.uniforms.uKinds = { value: kinds }
     shader.uniforms.uDetail = { value: groundDetail(anisotropy) }
     shader.uniforms.uGrid = { value: new THREE.Vector2(world.cols, world.rows) }
-    shader.uniforms.uWrap = { value: world.wrap ? 1 : 0 }
+    shader.uniforms.uWrap = { value: new THREE.Vector2(world.wrap && world.wrapsX ? 1 : 0, world.wrap && world.wrapsY ? 1 : 0) }
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vGround;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGround = (modelMatrix * vec4(transformed, 1.0)).xz;')
@@ -233,12 +233,13 @@ function groundMaterial(world: ArenaWorld, anisotropy: number): { material: THRE
         uniform sampler2D uKinds;
         uniform highp sampler2DArray uDetail;
         uniform vec2 uGrid;
-        uniform float uWrap;
+        uniform vec2 uWrap;
         varying vec2 vGround;
         // x: which kind of ground a tile is. y: above a half where it is solid.
         vec2 kindAt(ivec2 cell) {
           // A wraparound arena's ground goes on past its edge as its far side.
-          if (uWrap > 0.5) cell = ivec2(mod(vec2(cell), uGrid));
+          if (uWrap.x > 0.5) cell.x = int(mod(float(cell.x), uGrid.x));
+          if (uWrap.y > 0.5) cell.y = int(mod(float(cell.y), uGrid.y));
           vec4 t = texelFetch(uKinds, clamp(cell, ivec2(0), ivec2(uGrid) - 1), 0);
           return vec2(floor(t.r * 255.0 + 0.5), t.g);
         }`,
@@ -314,9 +315,11 @@ function rampGeometry(): THREE.BufferGeometry {
   return geometry
 }
 
-/** How far past the edge of a wraparound arena shadows are still cast, and effects still drawn. */
+/** How far past the arena round a view's car shadows are still cast, in a wraparound arena; and past its edge, effects still drawn. */
 const WRAP_SHADOW = 1400
 const WRAP_SEEN = 1800
+/** How far a view's car goes before the shadow map round it is fitted again. */
+const SHADOW_STEP = 400
 
 export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
   // GameBase's stage (@ccllc/arcade/view3d): the renderer, the sky, the sun and
@@ -556,9 +559,10 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
     heights = buildHeights(world)
 
     const { material, kinds } = groundMaterial(world, anisotropy)
-    // A wraparound arena is seen past its edges: the floor is three arenas each way, and the shader repeats the ground on it.
-    const reach = world.wrap ? 3 : 1
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(world.width * reach, world.height * reach).rotateX(-Math.PI / 2), material)
+    // A wraparound arena is seen past the edges that wrap: the floor is three arenas that way, and the shader repeats the ground on it.
+    const reachX = world.wrapsX ? 3 : 1
+    const reachY = world.wrapsY ? 3 : 1
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(world.width * reachX, world.height * reachY).rotateX(-Math.PI / 2), material)
     floor.position.set(world.width / 2, 0, world.height / 2)
     floor.receiveShadow = true
     arena.add(floor)
@@ -590,10 +594,10 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
     }
     arena.add(ramps)
 
-    // And the ramps again on each of the eight arenas round this one: the same meshes, moved.
+    // And the ramps again on each arena round this one, the ways it wraps: the same meshes, moved.
     if (world.wrap) {
-      for (let j = -1; j <= 1; j += 1) {
-        for (let i = -1; i <= 1; i += 1) {
+      for (const j of world.wrapsY ? [-1, 0, 1] : [0]) {
+        for (const i of world.wrapsX ? [-1, 0, 1] : [0]) {
           if (i === 0 && j === 0) continue
           const twin = new THREE.Group()
           twin.add(ramps.clone())
@@ -936,8 +940,8 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
   function twins(world: ArenaWorld, x: number, y: number, draw: (ox: number, oy: number) => void): void {
     draw(0, 0)
     if (!world.wrap) return
-    const ox = x < WRAP_SEEN ? world.width : x > world.width - WRAP_SEEN ? -world.width : 0
-    const oy = y < WRAP_SEEN ? world.height : y > world.height - WRAP_SEEN ? -world.height : 0
+    const ox = !world.wrapsX ? 0 : x < WRAP_SEEN ? world.width : x > world.width - WRAP_SEEN ? -world.width : 0
+    const oy = !world.wrapsY ? 0 : y < WRAP_SEEN ? world.height : y > world.height - WRAP_SEEN ? -world.height : 0
     if (ox !== 0) draw(ox, 0)
     if (oy !== 0) draw(0, oy)
     if (ox !== 0 && oy !== 0) draw(ox, oy)
@@ -1021,6 +1025,22 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
       ropePoints[at + 5] = ropeHome[at + 5]! + oy
     }
     if (ropeCount > 0) ropeGeometry.getAttribute('position').needsUpdate = true
+  }
+
+  /**
+   * A wraparound arena's shadows, for one view: the shadow map is fitted
+   * round the view's own car rather than the arena, so there is no edge
+   * past which they stop, and drawn again for each view, since `nearFor`
+   * has moved the cars and the rest for it. The middle moves in steps, so
+   * the shadows do not swim as the car drives.
+   */
+  function shadowFor(world: ArenaWorld, pose: Pose): void {
+    if (!world.wrap) return
+    const half = Math.max(world.width, world.height) / 2 + WRAP_SHADOW
+    const x = Math.round(pose.x / SHADOW_STEP) * SHADOW_STEP
+    const y = Math.round(pose.y / SHADOW_STEP) * SHADOW_STEP
+    stage.fitShadow(x - half, y - half, x + half, y + half, 300)
+    stage.renderer.shadowMap.needsUpdate = true
   }
 
   /** Each view's car as its camera follows it: never jumping a whole arena over, though the car comes on at the far edge. */
@@ -1136,6 +1156,7 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
         before(rect) {
           showFor(state, views[rects.indexOf(rect)]!.seat)
           nearFor(state, frame.poseAt(views[rects.indexOf(rect)]!.seat))
+          if (frame.shadows) shadowFor(state.world, frame.poseAt(views[rects.indexOf(rect)]!.seat))
           if (frame.view !== 'cockpit') return
           // From the driver's seat, the glass and the cage round it are not in the way.
           const own = cars.get(views[rects.indexOf(rect)]!.seat)

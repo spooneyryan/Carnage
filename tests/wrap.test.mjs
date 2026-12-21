@@ -32,7 +32,7 @@ import {
   wrapX,
 } from '../dist/sim/index.js'
 import { createBot } from '../dist/bot.js'
-import { buildWalls, heightOn, wallsOrigin } from '../dist/render/three/ground.js'
+import { RIM_TILES, buildWalls, heightOn, wallsOrigin } from '../dist/render/three/ground.js'
 
 const keys = (over = {}) => pack({ left: false, right: false, gas: false, brake: false, fire: false, special: false, handbrake: false, ...over })
 const GAS = keys({ gas: true })
@@ -77,8 +77,8 @@ const place = (car, x, y, heading = 0) => Object.assign(car.rig, { x, y, heading
 test('wraparound is a rule, off unless asked for, and a new rules version', () => {
   assert.equal(defaultRules().wrap, 0)
   assert.equal(normalizeRules({ wrap: 1 }).wrap, 1)
-  assert.equal(normalizeRules({ wrap: 7 }).wrap, 1)
-  assert.ok(RULES_VERSION >= 11)
+  assert.equal(normalizeRules({ wrap: 7 }).wrap, 3)
+  assert.ok(RULES_VERSION >= 12)
   assert.equal(buildMatch(1, normalizeSetup({ arena: field(), rules: defaultRules() })).world.wrap, false)
   assert.equal(buildMatch(1, normalizeSetup({ arena: field(), rules: WRAP })).world.wrap, true)
 })
@@ -308,4 +308,138 @@ test('the 3D view reads the far side past the edge, not a wall of rock', () => {
   for (const copy of [0, 1, 2]) assert.ok(rock.at.has(copy * open.cols), `the lump stands in arena ${copy} of the three`)
   assert.deepEqual(wallsOrigin(open), { x: -open.width, y: -open.height })
   assert.deepEqual(wallsOrigin(walled), { x: 0, y: 0 })
+})
+
+// -- the wheels at the edge ----------------------------------------------------------
+
+test('a wheel past the edge is on the ground at the far side', () => {
+  // Ice down the left edge; a car at the right edge, nose over it.
+  const ice = GROUND[groundIndex('i')].surface
+  const tarmac = GROUND[groundIndex('t')].surface
+  for (const [wrap, expect] of [[WRAP, ice], [{ ...defaultRules(), wrap: 2 }, ice]]) {
+    const state = match(field([[0, 5, 2, 25, 'i']]), { rules: wrap })
+    place(state.cars[0], state.world.width - 12, 600)
+    step(state, [0, 0])
+    const rig = state.cars[0].rig
+    assert.ok(rig.x > state.world.width - 20, `still this side of the edge: ${rig.x}`)
+    assert.ok(rig.ground.includes(expect), `wrap ${wrap.wrap}: a wheel reads ${expect}: ${rig.ground}`)
+    assert.ok(rig.ground.includes(tarmac), 'and the back wheels the tarmac they are on')
+  }
+  // And across the top, and across a corner.
+  const state = match(field([[10, 0, 20, 1, 'i'], [0, 0, 1, 1, 'w']]))
+  place(state.cars[0], 600, state.world.height - 12, Math.PI / 2)
+  step(state, [0, 0])
+  assert.ok(state.cars[0].rig.ground.includes(ice), `over the bottom edge: ${state.cars[0].rig.ground}`)
+  place(state.cars[0], state.world.width - 4, state.world.height - 4, Math.PI / 4)
+  step(state, [0, 0])
+  assert.ok(state.cars[0].rig.ground.includes(GROUND[groundIndex('w')].surface), `over the corner: ${state.cars[0].rig.ground}`)
+})
+
+test('a ramp at one edge is on the track again past the other', () => {
+  const arena = field([], [{ kind: 'ramp', x: 30, y: 600, angle: 0 }])
+  const open = buildArena(arena, { wrap: true })
+  const walled = buildArena(arena)
+  // The ramp is the last patch, and the only one here: the rest of the field is the base tarmac.
+  const ramps = (world) => world.track.patches.filter((patch) => patch.surface === world.track.patches.at(-1).surface)
+  assert.equal(ramps(walled).length, 1)
+  assert.deepEqual(ramps(open).map((patch) => patch.x).sort((a, b) => a - b), [30, 30 + open.width])
+})
+
+// -- one way only ---------------------------------------------------------------------
+
+const SIDE = { ...defaultRules(), wrap: 2 }
+const UPDOWN = { ...defaultRules(), wrap: 3 }
+
+test('side to side or top to bottom: only those two walls come down', () => {
+  for (const arena of BUILTIN_ARENAS) {
+    const doc = arena.make()
+    const walled = buildArena(doc)
+    const side = buildArena(doc, { wrap: 2 })
+    const updown = buildArena(doc, { wrap: 3 })
+    assert.deepEqual([side.wrap, side.wrapsX, side.wrapsY], [true, true, false])
+    assert.deepEqual([updown.wrap, updown.wrapsX, updown.wrapsY], [true, false, true])
+    const column = (world, c) => Array.from({ length: world.rows }, (_, r) => world.solid[r * world.cols + c]).every(Boolean)
+    const row = (world, r) => Array.from({ length: world.cols }, (_, c) => world.solid[r * world.cols + c]).every(Boolean)
+    assert.ok(column(walled, 0) && row(walled, 0), `${arena.name} has a wall round it`)
+    assert.ok(!column(side, 0) && !column(side, side.cols - 1), `${arena.name}: the side walls are down`)
+    assert.ok(row(side, 0) && row(side, side.rows - 1), `${arena.name}: the top and bottom stand`)
+    assert.ok(!row(updown, 0) && !row(updown, updown.rows - 1), `${arena.name}: the top and bottom are down`)
+    assert.ok(column(updown, 0) && column(updown, updown.cols - 1), `${arena.name}: the sides stand`)
+  }
+  const side = buildArena(field(), { wrap: 2 })
+  assert.equal(gapX(side, 2300), -100)
+  assert.equal(gapY(side, 1100), 1100)
+  assert.equal(wrapX(side, -10), 2390)
+  assert.equal(tileAt(side, -1, 600), 15 * side.cols + side.cols - 1)
+  assert.equal(tileAt(side, 600, -1), -1)
+  assert.ok(solidAt(side, 600, -1))
+})
+
+test('side to side: off the right is on at the left, and the top is a wall', () => {
+  const state = match(field(), { rules: SIDE })
+  const rig = state.cars[0].rig
+  place(state.cars[0], 2300, 600)
+  rig.vx = 600
+  run(state, TPS / 2, (seat) => (seat === 0 ? GAS : 0))
+  assert.ok(rig.x < 600, `came on at the left: ${rig.x}`)
+  place(state.cars[0], 1200, 80, -Math.PI / 2)
+  rig.vy = -500
+  const events = run(state, TPS, (seat) => (seat === 0 ? GAS : 0))
+  assert.ok(rig.y >= 0 && rig.y < 200, `held at the top: ${rig.y}`)
+  assert.ok(events.some((e) => e.type === 'wall'))
+})
+
+test('top to bottom: off the top is on at the bottom, and the side is a wall', () => {
+  const state = match(field(), { rules: UPDOWN })
+  const rig = state.cars[0].rig
+  place(state.cars[0], 1200, 80, -Math.PI / 2)
+  rig.vy = -500
+  run(state, TPS, (seat) => (seat === 0 ? GAS : 0))
+  assert.ok(rig.y > 600, `came on at the bottom: ${rig.y}`)
+  place(state.cars[0], 2200, 600)
+  rig.vx = 600
+  const events = run(state, 2 * TPS, (seat) => (seat === 0 ? GAS : 0))
+  assert.ok(rig.x > 2200 && rig.x < 2400, `held at the right: ${rig.x}`)
+  assert.ok(events.some((e) => e.type === 'wall'))
+})
+
+test('the short way is only ever across an edge that wraps', () => {
+  const state = match(field(), { rules: UPDOWN, mode: 'collect' })
+  place(state.cars[0], 2300, 600)
+  const token = (id, x, y) => ({ id, kind: 'token', x, y, spot: -1, shrine: false, lane: -1 })
+  // 200 across the right edge would be nearest if it wrapped; it does not, so the one 700 away is.
+  state.pickups.push(token(901, 100, 600), token(902, 1600, 600))
+  const goal = objectiveFor(state, 0)
+  assert.equal(goal?.x, 1600)
+})
+
+test('computer cars play a match wrapping one way, stay on the arena, and it is the same every time', () => {
+  for (const rules of [SIDE, UPDOWN]) {
+    const play = () => {
+      const state = buildMatch(9, normalizeSetup({ arena: generateArena({ seed: 5 }), mode: 'deathmatch', cars: 4, rules, models: [0, 1, 2, 3] }))
+      const bots = state.cars.map((car) => createBot(car.seat))
+      for (let t = 0; t < 45 * TPS && !state.over; t += 1) {
+        step(state, bots.map((bot) => bot.input(state)))
+        state.cars.forEach((car, i) => {
+          assert.ok(car.rig.x >= 0 && car.rig.x < state.world.width && car.rig.y >= 0 && car.rig.y < state.world.height, `car ${i} on the arena at tick ${t}`)
+        })
+      }
+      return fingerprint(state)
+    }
+    assert.equal(play(), play())
+  }
+})
+
+test('the 3D view wrapping one way: the far side past those edges, rock past the others', () => {
+  const lump = [[0, 10, 1, 20, '#']]
+  const side = buildArena(field(lump), { wrap: 2 })
+  assert.ok(heightOn(side, side.width + 20, 15.5 * TILE) > 0, 'rock past the right edge: the lump on the left')
+  assert.equal(heightOn(side, -20, 15.5 * TILE), 0, 'open ground past the left edge')
+  assert.ok(heightOn(side, 1200, -20) > 0, 'rock past the top')
+  assert.ok(heightOn(side, 1200, side.height + 20) > 0, 'and past the bottom')
+  assert.deepEqual(wallsOrigin(side), { x: -side.width, y: -RIM_TILES * TILE })
+  const updown = buildArena(field(lump), { wrap: 3 })
+  assert.equal(heightOn(updown, 1200, -20), 0, 'open ground past the top')
+  assert.ok(heightOn(updown, -20, 600) > 0, 'rock past the left')
+  assert.deepEqual(wallsOrigin(updown), { x: -RIM_TILES * TILE, y: -updown.height })
 })

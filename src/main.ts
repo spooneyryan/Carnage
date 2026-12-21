@@ -257,24 +257,34 @@ const showModeSummary = () => {
   const made = GENERATED_ARENAS.find((entry) => entry.key === arenaSelect.value)
   // With more than two cars, say who is with whom.
   const sides = n <= 2 ? '' : teamPlay(chosen) ? ` ${n} cars in two teams: ${Math.ceil(n / 2)} red, ${Math.floor(n / 2)} blue.` : ` ${n} cars, every one for itself.`
-  $('mode-summary').textContent = modeInfo(chosen).summary + sides + (made ? ` ${made.summary}.` : '') + (loadRules().wrap ? ' Wraparound: off one edge is on at the opposite one.' : '')
+  $('mode-summary').textContent = modeInfo(chosen).summary + sides + (made ? ` ${made.summary}.` : '') + wrapSummary(loadRules().wrap)
 }
 
 // -- wraparound -----------------------------------------------------------------------
+
+function wrapSummary(value: number): string {
+  if (value === 1) return ' Wraparound: off one edge is on at the opposite one.'
+  if (value === 2) return ' Wraparound: off the left edge is on at the right, and the other way.'
+  if (value === 3) return ' Wraparound: off the top edge is on at the bottom, and the other way.'
+  return ''
+}
 //
 // One of the rules (Settings, Rules), with a switch of its own in the corner
 // of the arena's picture, since it changes the arena more than any number.
 
+// Each click is the next of its four values: off, both ways, side to side, top to bottom.
+
+const WRAP_CHIP = ['Wraparound: off', 'Wraparound: both ways', 'Wraparound: side to side', 'Wraparound: top to bottom']
 const wrapToggle = $<HTMLButtonElement>('wrap-toggle')
 function showWrap(): void {
-  const on = loadRules().wrap > 0
-  wrapToggle.textContent = on ? 'Wraparound: on' : 'Wraparound: off'
-  wrapToggle.setAttribute('aria-pressed', String(on))
+  const value = loadRules().wrap
+  wrapToggle.textContent = WRAP_CHIP[value] ?? WRAP_CHIP[0]!
+  wrapToggle.setAttribute('aria-pressed', String(value > 0))
 }
 showWrap()
 wrapToggle.addEventListener('click', () => {
   const rules = loadRules()
-  saveRules({ ...rules, wrap: rules.wrap > 0 ? 0 : 1 })
+  saveRules({ ...rules, wrap: (rules.wrap + 1) % WRAP_CHIP.length })
   showWrap()
   wipeArena()
   showModeSummary()

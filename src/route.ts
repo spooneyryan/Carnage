@@ -18,8 +18,10 @@ export interface RouteMap {
   rows: number
   /** Per tile: 0 where no car can go, else what crossing it costs. */
   cost: Uint8Array
-  /** A wraparound arena: the tile past an edge is the one at the opposite edge. */
+  /** A wraparound arena: the tile past an edge that wraps is the one at the opposite edge. */
   wrap: boolean
+  wrapsX: boolean
+  wrapsY: boolean
 }
 
 /** A column or row of a wraparound map, brought back onto it. */
@@ -37,10 +39,8 @@ export function routeMap(world: ArenaWorld): RouteMap {
   if (cached) return cached
   const { cols, rows, cells } = world
   const closed = (col: number, row: number) => {
-    if (world.wrap) {
-      col = onto(col, cols)
-      row = onto(row, rows)
-    }
+    if (world.wrapsX) col = onto(col, cols)
+    if (world.wrapsY) row = onto(row, rows)
     if (col < 0 || row < 0 || col >= cols || row >= rows) return true
     const code = cells[row * cols + col]!
     return GROUND[code]!.solid || code === PIT
@@ -54,7 +54,7 @@ export function routeMap(world: ArenaWorld): RouteMap {
       cost[row * cols + col] = nearWall ? NEAR_WALL : OPEN
     }
   }
-  const map = { cols, rows, cost, wrap: world.wrap }
+  const map = { cols, rows, cost, wrap: world.wrap, wrapsX: world.wrapsX, wrapsY: world.wrapsY }
   maps.set(world, map)
   return map
 }
@@ -105,7 +105,7 @@ const NEIGHBOURS: ReadonlyArray<[number, number]> = [[1, 0], [-1, 0], [0, 1], [0
 
 /** How far every tile is from a goal tile, by the cheapest route; Infinity where none reaches. */
 export function distanceField(map: RouteMap, goalCol: number, goalRow: number): Float64Array {
-  const { cols, rows, cost, wrap } = map
+  const { cols, rows, cost, wrapsX, wrapsY } = map
   const field = new Float64Array(cols * rows).fill(Infinity)
   if (goalCol < 0 || goalRow < 0 || goalCol >= cols || goalRow >= rows) return field
   const start = goalRow * cols + goalCol
@@ -118,8 +118,8 @@ export function distanceField(map: RouteMap, goalCol: number, goalRow: number): 
     const row = (at - col) / cols
     const here = field[at]!
     for (const [dx, dy] of NEIGHBOURS) {
-      const c = wrap ? onto(col + dx, cols) : col + dx
-      const r = wrap ? onto(row + dy, rows) : row + dy
+      const c = wrapsX ? onto(col + dx, cols) : col + dx
+      const r = wrapsY ? onto(row + dy, rows) : row + dy
       if (c < 0 || r < 0 || c >= cols || r >= rows) continue
       const next = r * cols + c
       const step = cost[next]!
@@ -184,10 +184,13 @@ export function waypoint(map: RouteMap, field: Float64Array, x: number, y: numbe
   return { x: (col + 0.5) * TILE, y: (row + 0.5) * TILE }
 }
 
-/** The same on a wraparound map: columns and rows run on past the edges, and are looked up where they wrap to. */
+/** The same on a wraparound map: columns and rows run on past the edges that wrap, and are looked up where they wrap to. */
 function waypointRound(map: RouteMap, field: Float64Array, x: number, y: number, look: number): { x: number; y: number } | null {
-  const { cols, rows } = map
-  const at = (col: number, row: number): number => field[onto(row, rows) * cols + onto(col, cols)]!
+  const { cols, rows, wrapsX, wrapsY } = map
+  const at = (col: number, row: number): number => {
+    if ((!wrapsX && (col < 0 || col >= cols)) || (!wrapsY && (row < 0 || row >= rows))) return Infinity
+    return field[onto(row, rows) * cols + onto(col, cols)]!
+  }
   let col = Math.floor(x / TILE)
   let row = Math.floor(y / TILE)
   const steps = Number.isFinite(at(col, row)) ? look : look + 1

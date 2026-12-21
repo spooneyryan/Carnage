@@ -37,9 +37,10 @@ export function buildRulesTab(host: HTMLElement, onChange: (rules: Rules) => voi
     const value = el('output', { class: 'rule-value' })
     const show = () => {
       input.value = String(rules[spec.key])
-      // A rule that is 0 or 1 is a switch.
+      // A rule that is 0 or 1 is a switch; one with names shows the name.
       const toggle = spec.min === 0 && spec.max === 1 && spec.step === 1
-      value.textContent = toggle ? (rules[spec.key] ? 'On' : 'Off') : format(rules[spec.key], spec.step) + (spec.unit ? ` ${spec.unit}` : '')
+      const named = spec.names?.[Math.round((rules[spec.key] - spec.min) / spec.step)]
+      value.textContent = named ?? (toggle ? (rules[spec.key] ? 'On' : 'Off') : format(rules[spec.key], spec.step) + (spec.unit ? ` ${spec.unit}` : ''))
     }
     input.addEventListener('input', () => {
       rules = { ...rules, [spec.key]: Number(input.value) }

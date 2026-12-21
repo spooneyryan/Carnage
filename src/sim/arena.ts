@@ -297,6 +297,9 @@ export interface ArenaWorld {
    * edge taken down, so it is what to draw and to drive on, not `doc.ground`.
    */
   wrap: boolean
+  /** Which way it wraps: side to side (x), top to bottom (y), or both. Neither when `wrap` is false. */
+  wrapsX: boolean
+  wrapsY: boolean
   /** Index into GROUND, one per tile. */
   cells: Uint8Array
   /** 1 where a tile is solid. */
@@ -358,12 +361,23 @@ export function groundPatches(cells: Uint8Array, cols: number, rows: number, bas
   return out
 }
 
+/** The wraparound rule's values: 0 off, 1 both ways, 2 side to side, 3 top to bottom. */
+export function wrapAxes(value: number | boolean | undefined): { x: boolean; y: boolean } {
+  const n = value === true ? 1 : typeof value === 'number' ? value : 0
+  return { x: n === 1 || n === 2, y: n === 1 || n === 3 }
+}
+
 /**
  * Take down the wall round the edge of an arena: every ring of tiles, from
  * the outside in, that is solid all the way round becomes the base ground.
  * Rock that only touches the edge stays, and meets whatever is opposite it.
+ *
+ * Wrapping one way only, only that way's two sides come down: each column
+ * (or row) pair solid from end to end, inside the wall that stays.
  */
-export function openEdge(cells: Uint8Array, cols: number, rows: number, base: number): number {
+export function openEdge(cells: Uint8Array, cols: number, rows: number, base: number, axes = { x: true, y: true }): number {
+  if (axes.x !== axes.y) return openSides(cells, cols, rows, base, axes.x)
+  if (!axes.x) return 0
   const solidRing = (k: number): boolean => {
     for (let col = k; col < cols - k; col += 1) if (!GROUND[cells[k * cols + col]!]!.solid || !GROUND[cells[(rows - 1 - k) * cols + col]!]!.solid) return false
     for (let row = k; row < rows - k; row += 1) if (!GROUND[cells[row * cols + k]!]!.solid || !GROUND[cells[row * cols + cols - 1 - k]!]!.solid) return false
@@ -379,17 +393,79 @@ export function openEdge(cells: Uint8Array, cols: number, rows: number, base: nu
   return rings
 }
 
+function openSides(cells: Uint8Array, cols: number, rows: number, base: number, across: boolean): number {
+  // Along the way that wraps, `a` counts the pairs that come down; `b` runs the length of each.
+  const along = across ? cols : rows
+  const length = across ? rows : cols
+  const at = (a: number, b: number): number => (across ? b * cols + a : a * cols + b)
+  const solidLine = (a: number, from: number, to: number): boolean => {
+    for (let b = from; b < to; b += 1) if (!GROUND[cells[at(a, b)]!]!.solid) return false
+    return true
+  }
+  // The wall that stays: rows (or columns) solid from end to end at the other two sides.
+  const other = across ? rows : cols
+  const otherLength = across ? cols : rows
+  const otherAt = (a: number, b: number): number => (across ? a * cols + b : b * cols + a)
+  let kept = 0
+  const keptMost = Math.floor(other / 2) - 1
+  const solidOther = (a: number): boolean => {
+    for (let b = 0; b < otherLength; b += 1) if (!GROUND[cells[otherAt(a, b)]!]!.solid) return false
+    return true
+  }
+  while (kept < keptMost && solidOther(kept) && solidOther(other - 1 - kept)) kept += 1
+  let pairs = 0
+  const most = Math.floor(along / 2) - 1
+  while (pairs < most && solidLine(pairs, 0, length) && solidLine(along - 1 - pairs, 0, length)) pairs += 1
+  for (let k = 0; k < pairs; k += 1) {
+    for (let b = kept; b < length - kept; b += 1) cells[at(k, b)] = cells[at(along - 1 - k, b)] = base
+  }
+  return pairs
+}
+
+/** How far past an edge a wheel can be before the car it is on comes on at the far side, in tiles. */
+const EDGE_BAND = 3
+
+/**
+ * The ground just past each edge that wraps, as patches: what a wheel there
+ * stands on is what is at the opposite edge. Past an edge that does not
+ * wrap there is only wall, and no patch.
+ */
+function edgeCopies(cells: Uint8Array, cols: number, rows: number, base: number, axes: { x: boolean; y: boolean }): Array<{ code: number; col: number; row: number; w: number; h: number }> {
+  const b = EDGE_BAND
+  const wide = cols + b * 2
+  const high = rows + b * 2
+  const padded = new Uint8Array(wide * high).fill(base)
+  for (let pr = 0; pr < high; pr += 1) {
+    const row = pr - b
+    const outY = row < 0 || row >= rows
+    if (outY && !axes.y) continue
+    for (let pc = 0; pc < wide; pc += 1) {
+      const col = pc - b
+      const outX = col < 0 || col >= cols
+      if (!outX && !outY) continue
+      if (outX && !axes.x) continue
+      padded[pr * wide + pc] = cells[(((row % rows) + rows) % rows) * cols + (((col % cols) + cols) % cols)]!
+    }
+  }
+  return groundPatches(padded, wide, high, base).map((rect) => ({ ...rect, col: rect.col - b, row: rect.row - b }))
+}
+
 /** How far past the edge a wraparound arena's track runs: a car is back on the far side long before it. */
 const WRAP_MARGIN = 400
 
-export function buildArena(input: unknown, options: { wrap?: boolean } = {}): ArenaWorld {
+/**
+ * The arena a match is played on. `wrap` is the wraparound rule's value
+ * (see `wrapAxes`), or true for both ways.
+ */
+export function buildArena(input: unknown, options: { wrap?: boolean | number } = {}): ArenaWorld {
   const doc = normalizeArena(input)
   const { cols, rows } = doc
   const width = cols * TILE
   const height = rows * TILE
-  const wrap = options.wrap === true
+  const axes = wrapAxes(options.wrap)
+  const wrap = axes.x || axes.y
   const cells = decodeGround(doc)
-  if (wrap) openEdge(cells, cols, rows, groundIndex(doc.base))
+  if (wrap) openEdge(cells, cols, rows, groundIndex(doc.base), axes)
   const solid = new Uint8Array(cells.length)
   for (let i = 0; i < cells.length; i += 1) solid[i] = GROUND[cells[i]!]!.solid ? 1 : 0
   const base = groundIndex(doc.base)
@@ -397,9 +473,26 @@ export function buildArena(input: unknown, options: { wrap?: boolean } = {}): Ar
 
   const rects = groundPatches(cells, cols, rows, base)
   const ramps = doc.spots.filter((spot) => spot.kind === 'ramp')
+  // A wraparound arena's ramps near an edge are on the track again past the opposite one.
+  const rampsAt: Array<{ ramp: Spot; x: number; y: number }> = ramps.map((ramp) => ({ ramp, x: ramp.x, y: ramp.y }))
+  if (wrap) {
+    const reach = EDGE_BAND * TILE + RAMP_LENGTH
+    for (const ramp of ramps) {
+      for (const j of axes.y ? [-1, 0, 1] : [0]) {
+        for (const i of axes.x ? [-1, 0, 1] : [0]) {
+          const x = ramp.x + i * width
+          const y = ramp.y + j * height
+          if ((i !== 0 || j !== 0) && x > -reach && x < width + reach && y > -reach && y < height + reach) rampsAt.push({ ramp, x, y })
+        }
+      }
+    }
+  }
   // The ramps are patches too, and go last: later patches lie on top, and a ramp is never the one dropped.
-  const kept = rects.slice(0, Math.max(0, MAX_PATCHES - ramps.length))
-  const patches: Array<Record<string, unknown>> = kept.map((rect, index) => ({
+  // The ground past a wraparound arena's edges goes after the arena's own: it is the first dropped.
+  const room = Math.max(0, MAX_PATCHES - rampsAt.length)
+  const kept = rects.slice(0, room)
+  const copies = wrap ? edgeCopies(cells, cols, rows, base, axes).slice(0, room - kept.length) : []
+  const patches: Array<Record<string, unknown>> = kept.concat(copies).map((rect, index) => ({
     id: `g${index}`,
     x: (rect.col + rect.w / 2) * TILE,
     y: (rect.row + rect.h / 2) * TILE,
@@ -409,8 +502,8 @@ export function buildArena(input: unknown, options: { wrap?: boolean } = {}): Ar
     angle: 0,
     surface: GROUND[rect.code]!.surface,
   }))
-  ramps.forEach((ramp, index) => {
-    patches.push({ id: `r${index}`, x: ramp.x, y: ramp.y, shape: 'rect', length: RAMP_LENGTH, width: RAMP_WIDTH, angle: ramp.angle ?? 0, surface: RACING_RAMP })
+  rampsAt.forEach(({ ramp, x, y }, index) => {
+    patches.push({ id: `r${index}`, x, y, shape: 'rect', length: RAMP_LENGTH, width: RAMP_WIDTH, angle: ramp.angle ?? 0, surface: RACING_RAMP })
   })
 
   // The route a racing track must have: a small loop in the middle, as
@@ -421,8 +514,14 @@ export function buildArena(input: unknown, options: { wrap?: boolean } = {}): Ar
     name: doc.name,
     flavour: 'circuit',
     offroad: baseSurface,
-    // The track's own wall is the arena's edge, but for a wraparound arena, where it stands clear of it.
-    bounds: wrap ? { x: -WRAP_MARGIN, y: -WRAP_MARGIN, w: width + WRAP_MARGIN * 2, h: height + WRAP_MARGIN * 2, beyond: 'wall' } : { x: 0, y: 0, w: width, h: height, beyond: 'wall' },
+    // The track's own wall is the arena's edge, but past an edge that wraps, where it stands clear of it.
+    bounds: {
+      x: axes.x ? -WRAP_MARGIN : 0,
+      y: axes.y ? -WRAP_MARGIN : 0,
+      w: width + (axes.x ? WRAP_MARGIN * 2 : 0),
+      h: height + (axes.y ? WRAP_MARGIN * 2 : 0),
+      beyond: 'wall',
+    },
     route: {
       width: 8,
       verge: 0,
@@ -440,6 +539,8 @@ export function buildArena(input: unknown, options: { wrap?: boolean } = {}): Ar
     width,
     height,
     wrap,
+    wrapsX: axes.x,
+    wrapsY: axes.y,
     cells,
     solid,
     track: buildRacingTrack(spec),
@@ -508,18 +609,21 @@ function standInPads(candidates: Spot[], cx: number, cy: number): Spot[] {
 // short way, across an edge when that is nearer (`gapX`, `gapY`). In a
 // walled arena all four give back what they were handed.
 
-type Edges = Pick<ArenaWorld, 'wrap' | 'width' | 'height'>
+/** Without `wrapsX` and `wrapsY`, a world that wraps wraps both ways. */
+type Edges = Pick<ArenaWorld, 'wrap' | 'width' | 'height'> & { wrapsX?: boolean; wrapsY?: boolean }
+const acrossX = (world: Edges): boolean => world.wrap && world.wrapsX !== false
+const acrossY = (world: Edges): boolean => world.wrap && world.wrapsY !== false
 
 /** A place along x brought back onto the arena. */
 export function wrapX(world: Edges, x: number): number {
-  if (!world.wrap) return x
+  if (!acrossX(world)) return x
   let out = x
   while (out < 0) out += world.width
   while (out >= world.width) out -= world.width
   return out
 }
 export function wrapY(world: Edges, y: number): number {
-  if (!world.wrap) return y
+  if (!acrossY(world)) return y
   let out = y
   while (out < 0) out += world.height
   while (out >= world.height) out -= world.height
@@ -527,12 +631,12 @@ export function wrapY(world: Edges, y: number): number {
 }
 /** A difference along x made the short way round. */
 export function gapX(world: Edges, d: number): number {
-  if (!world.wrap) return d
+  if (!acrossX(world)) return d
   const half = world.width / 2
   return d > half ? d - world.width : d < -half ? d + world.width : d
 }
 export function gapY(world: Edges, d: number): number {
-  if (!world.wrap) return d
+  if (!acrossY(world)) return d
   const half = world.height / 2
   return d > half ? d - world.height : d < -half ? d + world.height : d
 }
@@ -545,14 +649,13 @@ export function onArena<T extends { x: number; y: number }>(world: Edges, thing:
   return thing
 }
 
-/** The tile index under a point, or -1 off the arena. A wraparound arena has no "off". */
+/** The tile index under a point, or -1 off the arena. Past an edge that wraps is not off it. */
 export function tileAt(world: ArenaWorld, x: number, y: number): number {
   let col = Math.floor(x / TILE)
   let row = Math.floor(y / TILE)
-  if (world.wrap) {
-    col = ((col % world.cols) + world.cols) % world.cols
-    row = ((row % world.rows) + world.rows) % world.rows
-  } else if (col < 0 || row < 0 || col >= world.cols || row >= world.rows) return -1
+  if (acrossX(world)) col = ((col % world.cols) + world.cols) % world.cols
+  if (acrossY(world)) row = ((row % world.rows) + world.rows) % world.rows
+  if (col < 0 || row < 0 || col >= world.cols || row >= world.rows) return -1
   return row * world.cols + col
 }
 

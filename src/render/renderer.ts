@@ -498,9 +498,8 @@ export function createRenderer(): Renderer {
         // its edges, or centred where the arena is the smaller.
         camera.setView(view.w, view.h)
         const world = state.world
-        // A wraparound arena has no edge to keep the view inside.
-        if (world.wrap) camera.setWorld()
-        else camera.setWorld(world.width, world.height)
+        // A wraparound arena has no edge to keep the view inside, the ways it wraps.
+        camera.setWorld(world.wrapsX ? 0 : world.width, world.wrapsY ? 0 : world.height)
         const near = viewZoom(view, options.zoom) * (look.get(view.seat) ?? 1)
         // The overview fits the whole arena in the view, and never zooms in to do it.
         const whole = Math.min(view.w / state.world.width, view.h / state.world.height) * 0.96
@@ -535,9 +534,13 @@ export function createRenderer(): Renderer {
         const x1 = camera.right + TILE
         const y1 = camera.bottom + TILE
         if (world.wrap) {
-          // The arena again past each edge, as many times as the view reaches: what is across the edge is in sight.
-          for (let j = Math.floor(y0 / world.height); j <= Math.floor(y1 / world.height); j += 1) {
-            for (let i = Math.floor(x0 / world.width); i <= Math.floor(x1 / world.width); i += 1) {
+          // The arena again past each edge that wraps, as many times as the view reaches: what is across the edge is in sight.
+          const j0 = world.wrapsY ? Math.floor(y0 / world.height) : 0
+          const j1 = world.wrapsY ? Math.floor(y1 / world.height) : 0
+          const i0 = world.wrapsX ? Math.floor(x0 / world.width) : 0
+          const i1 = world.wrapsX ? Math.floor(x1 / world.width) : 0
+          for (let j = j0; j <= j1; j += 1) {
+            for (let i = i0; i <= i1; i += 1) {
               const ox = i * world.width
               const oy = j * world.height
               ctx.save()
@@ -1142,10 +1145,10 @@ function drawMinimap(ctx: CanvasRenderingContext2D, state: State, view: View, te
       ctx.beginPath()
       ctx.rect(x, y, width, height)
       ctx.clip()
-      const bx = cx - Math.floor(cx / world.width) * world.width
-      const by = cy - Math.floor(cy / world.height) * world.height
-      for (const oy of [-world.height, 0, world.height]) {
-        for (const ox of [-world.width, 0, world.width]) ctx.strokeRect(x + (bx + ox - halfW) * k, y + (by + oy - halfH) * k, halfW * 2 * k, halfH * 2 * k)
+      const bx = world.wrapsX ? cx - Math.floor(cx / world.width) * world.width : cx
+      const by = world.wrapsY ? cy - Math.floor(cy / world.height) * world.height : cy
+      for (const oy of world.wrapsY ? [-world.height, 0, world.height] : [0]) {
+        for (const ox of world.wrapsX ? [-world.width, 0, world.width] : [0]) ctx.strokeRect(x + (bx + ox - halfW) * k, y + (by + oy - halfH) * k, halfW * 2 * k, halfH * 2 * k)
       }
     } else ctx.strokeRect(x + (cx - halfW) * k, y + (cy - halfH) * k, halfW * 2 * k, halfH * 2 * k)
   }
