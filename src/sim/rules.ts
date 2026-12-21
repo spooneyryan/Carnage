@@ -9,7 +9,7 @@
 // the pairing token: two builds that disagree about the rules refuse to pair
 // rather than desync.
 
-export const RULES_VERSION = 12
+export const RULES_VERSION = 13
 
 export interface RuleSpec {
   key: keyof Rules
@@ -57,6 +57,7 @@ export interface Rules {
   nitroSeconds: number
   nitroBoost: number
   ramDamage: number
+  driftDamage: number
   flameDamage: number
   flameRange: number
   burnSeconds: number
@@ -130,6 +131,7 @@ export const RULE_SPECS: readonly RuleSpec[] = [
   { key: 'nitroSeconds', label: 'A burst lasts', group: 'Weapons', min: 0.5, max: 5, step: 0.1, default: 1.6, unit: 's' },
   { key: 'nitroBoost', label: 'Nitro power', group: 'Weapons', min: 1.1, max: 3, step: 0.05, default: 1.7, unit: '×' },
   { key: 'ramDamage', label: 'Ramming damage', group: 'Weapons', min: 0, max: 3, step: 0.1, default: 1, unit: '×' },
+  { key: 'driftDamage', label: 'Drift hit', group: 'Weapons', min: 0, max: 150, step: 5, default: 50, help: 'What sliding sideways into a car takes off, at the best moment of the drift and flat out. Too early in the slide or too late, or too slow, takes less. 0 for none: a drift hits as a ram does.' },
   { key: 'flameDamage', label: 'Burning hurts', group: 'Weapons', min: 1, max: 60, step: 1, default: 16, unit: '/s', help: 'A car the flamethrower catches burns for a while, losing this much armour a second.' },
   { key: 'flameRange', label: 'Flamethrower reach', group: 'Weapons', min: 100, max: 500, step: 10, default: 270, unit: 'px' },
   { key: 'burnSeconds', label: 'A fire burns', group: 'Weapons', min: 0.5, max: 6, step: 0.5, default: 1.5, unit: 's' },

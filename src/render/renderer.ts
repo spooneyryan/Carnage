@@ -17,7 +17,7 @@
 
 import { createViewCamera, type ViewCamera } from '@ccllc/arcade/render'
 import type { SpriteAsset } from '@ccllc/arcade/sprite'
-import { BASE_RADIUS, GATE_RADIUS, PAD_RADIUS, RAMP_LENGTH, RAMP_WIDTH, TILE, TPS, gapX, gapY, maxHp, objectiveFor, sameSide, teamOf, trialClock, type Car, type GameEvent, type Objective, type PickupKind, type State } from '../sim/index.js'
+import { BASE_RADIUS, DRIFT_SLIDE, GATE_RADIUS, PAD_RADIUS, RAMP_LENGTH, RAMP_WIDTH, TILE, TPS, driftPower, driftThreat, gapX, gapY, maxHp, objectiveFor, sameSide, teamOf, trialClock, type Car, type GameEvent, type Objective, type PickupKind, type State } from '../sim/index.js'
 import type { Workshop } from '../store.js'
 import { LIVERIES, PICKUP_LABELS, drawBarrel, drawBase, drawCar, drawCrate, drawFlag, drawGate, drawMine, drawPad, drawPickup, drawRamp, drawZipper } from './art.js'
 
@@ -196,7 +196,7 @@ export function createRenderer(): Renderer {
       ]
       const sideways = Math.abs(-rig.vx * s + rig.vy * c)
       const last = wheels.get(car.seat)
-      if (last && car.alive && (sideways > 170 || rig.spinTicks > 0)) {
+      if (last && car.alive && (sideways > DRIFT_SLIDE || rig.spinTicks > 0)) {
         for (let i = 0; i < 2; i += 1) {
           const from = last[i]!
           const to = rear[i]!
@@ -281,6 +281,15 @@ export function createRenderer(): Renderer {
               if (event.damage >= 10) shake(views, event.seat, Math.min(16, event.damage * 0.4))
             }
             break
+          case 'drift': {
+            // How well it was timed, in so many words, over where it landed.
+            const perfect = event.power >= 1
+            effects.float(event.x, event.y - 30, perfect ? `PERFECT DRIFT ${Math.round(event.damage)}` : `DRIFT HIT ${Math.round(event.damage)}`, perfect ? '#ffd23c' : '#ffb23c')
+            effects.burst('spark', event.x, event.y, perfect ? 1.4 : 1)
+            effects.sparks(event.x, event.y, perfect ? 24 : 14, '#ffb23c')
+            sounds.play('crash', Math.min(1, loudness(views, state, event.x, event.y) * 1.2))
+            break
+          }
           case 'wall':
             effects.sparks(event.x, event.y, 6, '#f0f0f0')
             sounds.play('crash', loudness(views, state, event.x, event.y) * Math.min(1, event.speed / 700))
@@ -439,6 +448,8 @@ export function createRenderer(): Renderer {
         // Alight: flames all over it. Stalled: blue sparks off the engine.
         if (car.burning > 0 && Math.random() < dt * 45) effects.puff(rig.x + (Math.random() - 0.5) * 50, rig.y + (Math.random() - 0.5) * 40, 'fire', 0, -30, 6 + Math.random() * 5)
         if (car.stalled > 0 && Math.random() < dt * 20) effects.sparks(rig.x + c * 14, rig.y + s * 14, 2, '#7ad8ff')
+        // A drift at its best moment to hit with: sparks fly off the swinging tail.
+        if (dt > 0 && driftPower(car.drift) >= 1 && driftThreat(state, car) > 0 && Math.random() < dt * 50) effects.sparks(rig.x - c * 30, rig.y - s * 30, 2, '#ffb23c')
       }
       // A missile trails smoke.
       if (dt > 0) {

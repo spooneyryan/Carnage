@@ -191,6 +191,14 @@ export interface Car {
   nitroTicks: number
   /** Ticks before the next spin-out can take: one slick spins you once. */
   spinGuard: number
+  /** Ticks into the drift this car is in, or 0 when it is not drifting. See `driftPower`. */
+  drift: number
+  /** Ticks the drift outlasts the slide, so a wobble does not end it. */
+  driftGrace: number
+  /** This drift has hit someone already: one drift, one hit. */
+  driftSpent: boolean
+  /** How fast the car was going, px/s, as it went into the drift: what a drift hit is worth. */
+  driftSpeed: number
   /** Who hurt this car last, and when, for credit when it dies some other way. */
   lastHitBy: number
   lastHitTick: number
@@ -341,6 +349,8 @@ export type GameEvent =
   /** A gout of the flamethrower, from the nose. */
   | { type: 'flame'; seat: number; x: number; y: number; angle: number }
   | { type: 'hit'; seat: number; by: number; x: number; y: number; damage: number }
+  /** `seat`'s drift caught `on`: `power` is how well it was timed, 0 to 1 (see `driftPower`). */
+  | { type: 'drift'; seat: number; on: number; x: number; y: number; damage: number; power: number }
   | { type: 'wall'; seat: number; x: number; y: number; speed: number }
   | { type: 'crash'; x: number; y: number; speed: number }
   | { type: 'boom'; x: number; y: number; size: 'small' | 'big' | 'car' }
@@ -638,6 +648,10 @@ export function createMatch(seed: number, setup: MatchSetupLike, world?: ArenaWo
       specialCooldown: 0,
       nitroTicks: 0,
       spinGuard: 0,
+      drift: 0,
+      driftGrace: 0,
+      driftSpent: false,
+      driftSpeed: 0,
       lastHitBy: -1,
       lastHitTick: -10000,
       specialWas: false,
@@ -872,6 +886,7 @@ function driveCar(state: State, car: Car, input: Input): void {
   if (landed > 0) state.events.push({ type: 'land', seat: car.seat, x: rig.x, y: rig.y, speed: landed })
   // Everything from here on happens on the ground.
   const flying = rig.z > 0
+  trackDrift(car, flying)
 
   // Oil, the spilled kind and the dropped kind, spins a car that meets it at speed.
   const speed = hypot(rig.vx, rig.vy)
@@ -1120,7 +1135,22 @@ function collidePair(state: State, a: Car, b: Car): void {
     onArena(world, b.rig)
   }
   if (hardest > 200) state.events.push({ type: 'crash', x: hx, y: hy, speed: hardest })
-  if (hardest > 320 && rules.ramDamage > 0 && !sameSide(state, a.seat, b.seat)) {
+  if (hardest <= 0 || sameSide(state, a.seat, b.seat)) return
+  // A drift that catches a car is an attack of its own, and takes the place of the ram.
+  // Both worked out before either lands: two cars drifting into each other both hit.
+  const aDrift = hardest > DRIFT_TOUCH ? driftHit(state, a, b) : 0
+  const bDrift = hardest > DRIFT_TOUCH ? driftHit(state, b, a) : 0
+  // A car not drifting when they met, knocked into a slide by it, is not drifting on purpose.
+  if (hardest > DRIFT_TOUCH) {
+    knocked(a)
+    knocked(b)
+  }
+  if (aDrift > 0 || bDrift > 0) {
+    if (aDrift > 0) landDrift(state, a, b, aDrift, hx, hy)
+    if (bDrift > 0) landDrift(state, b, a, bDrift, hx, hy)
+    return
+  }
+  if (hardest > 320 && rules.ramDamage > 0) {
     const damage = (hardest - 320) * 0.05 * rules.ramDamage
     // The faster car does the ramming and takes less of it; weight tells,
     // so a truck hurts a kart more than the kart hurts it.
@@ -1131,6 +1161,121 @@ function collidePair(state: State, a: Car, b: Car): void {
     hurt(state, rammed, damage * heft, rammer.seat, hx, hy)
     hurt(state, rammer, (damage * 0.4) / heft, rammed.seat, hx, hy)
   }
+}
+
+// -- drifting ------------------------------------------------------------------------
+//
+// A car is drifting while its tail slides out: sideways faster than
+// DRIFT_SLIDE, on the ground, not spun out by oil. That is when the renderer
+// lays skid marks, so a drift is what the players see as one. Caught by it, a
+// car on another side takes a drift hit: how hard is the drift's swing at the
+// moment of contact (driftPower) times how fast the drifter went into it: a
+// drift sheds speed all the way through, so the speed it is going by the
+// best moment is mostly the speed it started at, already counted.
+
+/** Sideways speed, px/s, past which a car is sliding: the same line the skid marks start at. */
+export const DRIFT_SLIDE = 170
+/** The least closing speed, px/s, that is a drift catching a car rather than brushing it. */
+const DRIFT_TOUCH = 80
+/** Ticks a drift outlasts its slide. */
+const DRIFT_GRACE = 8
+/** A drift younger than this is only a twitch. */
+export const DRIFT_MIN = 3
+/**
+ * The swing, in ticks from the start of the slide: it builds to full by
+ * DRIFT_WOUND, holds to DRIFT_PEAK, and fades to DRIFT_FLOOR by DRIFT_SPENT.
+ * A handbrake drift here lasts a quarter to half a second, and sheds speed
+ * all the way, so the best moment is early and short: about a sixth of a
+ * second, a fifth of a second in.
+ */
+export const DRIFT_WOUND = 10
+export const DRIFT_PEAK = 20
+export const DRIFT_SPENT = 36
+const DRIFT_EARLY = 0.3
+const DRIFT_FLOOR = 0.35
+/**
+ * Into a drift slower than this, px/s, a drift hit is nothing; at DRIFT_FULL
+ * of the base top speed, it is all of it. The handbrake sheds a fifth of the
+ * speed before the tail is out, so a buggy flat out goes in at about this.
+ */
+const DRIFT_CRAWL = 150
+const DRIFT_FULL = 0.65
+/** Flat out on nitro or a zipper, a drift hits harder than flat out, up to this. */
+const DRIFT_OVER = 1.3
+
+/** How well timed a hit would be, `ticks` into a drift: 0 for none, 1 at the peak. */
+export function driftPower(ticks: number): number {
+  if (ticks < DRIFT_MIN) return 0
+  if (ticks < DRIFT_WOUND) return DRIFT_EARLY + ((1 - DRIFT_EARLY) * (ticks - DRIFT_MIN)) / (DRIFT_WOUND - DRIFT_MIN)
+  if (ticks <= DRIFT_PEAK) return 1
+  if (ticks < DRIFT_SPENT) return 1 - ((1 - DRIFT_FLOOR) * (ticks - DRIFT_PEAK)) / (DRIFT_SPENT - DRIFT_PEAK)
+  return DRIFT_FLOOR
+}
+
+/** How much a drift at `speed` px/s is worth, 0 to DRIFT_OVER, under these rules. */
+export function driftSpeedShare(rules: Rules, speed: number): number {
+  const full = CAR_SPEC.topSpeed * rules.carSpeed * DRIFT_FULL
+  return Math.min(DRIFT_OVER, Math.max(0, (speed - DRIFT_CRAWL) / (full - DRIFT_CRAWL)))
+}
+
+/** What a hit from this car's drift would take off right now, before the other car's weight: 0 when it would not be one. */
+export function driftThreat(state: State, car: Car): number {
+  if (!car.alive || car.driftSpent || state.rules.driftDamage <= 0) return 0
+  const power = driftPower(car.drift)
+  if (power <= 0) return 0
+  // Nitro or a zipper mid-drift: going faster now than when it started counts.
+  const speed = Math.max(car.driftSpeed, hypot(car.rig.vx, car.rig.vy))
+  return state.rules.driftDamage * power * driftSpeedShare(state.rules, speed)
+}
+
+function trackDrift(car: Car, flying: boolean): void {
+  const rig = car.rig
+  const sideways = -rig.vx * sin(rig.heading) + rig.vy * cos(rig.heading)
+  const sliding = !flying && rig.spinTicks === 0 && car.finish < 0 && (sideways > DRIFT_SLIDE || sideways < -DRIFT_SLIDE)
+  if (sliding) {
+    car.drift += 1
+    car.driftGrace = DRIFT_GRACE
+  } else if (car.driftGrace > 0) {
+    car.driftGrace -= 1
+    if (car.driftGrace <= 0) endDrift(car)
+    else if (car.drift > 0) car.drift += 1
+  } else if (car.drift > 0 || car.driftSpent) {
+    endDrift(car)
+  }
+  // Not drifting, the speed it would go into one at.
+  if (car.drift === 0) car.driftSpeed = hypot(rig.vx, rig.vy)
+}
+
+function endDrift(car: Car): void {
+  car.drift = 0
+  car.driftGrace = 0
+  car.driftSpent = false
+}
+
+/** The damage `drifter`'s drift does to `other`, weight told as a ram tells it, or 0. */
+function driftHit(state: State, drifter: Car, other: Car): number {
+  const threat = driftThreat(state, drifter)
+  if (threat <= 0) return 0
+  const damage = threat * Math.sqrt(tuneOf(state, drifter).mass / tuneOf(state, other).mass)
+  return damage >= 1 ? damage : 0
+}
+
+/** A car knocked into a slide: no drift it is in now, or slides into for a moment, is one it can hit with. */
+function knocked(car: Car): void {
+  if (car.drift > 0) return
+  car.driftGrace = DRIFT_GRACE
+  car.driftSpent = true
+}
+
+function landDrift(state: State, drifter: Car, other: Car, damage: number, x: number, y: number): void {
+  const power = driftPower(drifter.drift)
+  drifter.driftSpent = true
+  // Knocked sideways is not a drift of its own: the car caught cannot hit back with it.
+  other.drift = 0
+  other.driftGrace = DRIFT_GRACE
+  other.driftSpent = true
+  state.events.push({ type: 'drift', seat: drifter.seat, on: other.seat, x, y, damage, power })
+  hurt(state, other, damage, drifter.seat, x, y)
 }
 
 function resolvePair(a: RacingCarState, b: RacingCarState, ta: RacingTune, tb: RacingTune, px: number, py: number, nx: number, ny: number, depth: number, bounce: number): number {
@@ -2386,6 +2531,7 @@ function respawnCar(state: State, car: Car): void {
     car.alive = true
     car.hp = maxHp(state, car)
     car.spinGuard = 0
+    endDrift(car)
     car.zipTicks = 0
     car.zipGuard = 0
     state.events.push({ type: 'respawn', seat: car.seat })
@@ -2420,6 +2566,7 @@ function respawnCar(state: State, car: Car): void {
   car.nitroTicks = 0
   car.gunCooldown = 0
   car.spinGuard = 0
+  endDrift(car)
   car.carryDamage = 0
   car.burning = 0
   car.burnBy = -1

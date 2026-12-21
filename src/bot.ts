@@ -95,6 +95,10 @@ function rampAhead(world: ArenaWorld, car: Car, reach: number): boolean {
 export function createBot(seat: number, skill = 1): Bot {
   let stuck = 0
   let backing = 0
+  /** A drift thrown at the other car: ticks left of it, which way, and ticks before the next. */
+  let swing = 0
+  let swingDir = 0
+  let swingRest = 0
   let wander = 0
   // The route to the current goal: a distance map from its tile, redone
   // when the goal moves to another tile, at most every few ticks.
@@ -262,6 +266,26 @@ export function createBot(seat: number, skill = 1): Bot {
       }
       // A press is an edge: let go every other tick so the next one counts.
       if (special && state.tick % 2 === 0) special = false
+
+      // A drift hit: fast, and close ahead of them to one side, throw the tail at them.
+      // The car turns towards them on the handbrake and its side sweeps through where they are.
+      // Only when the other car is the business: with something to take home, the business is home.
+      if (swingRest > 0) swingRest -= 1
+      const hunting = !objective || objective.what === 'car'
+      if (hunting && swing === 0 && swingRest === 0 && foe && foe.alive && rules.driftDamage > 0 && !reversing && !parking && speed > 330 && foeD > 80 && foeD < 260) {
+        const side = wrap(Math.atan2(foe.rig.y - rig.y, foe.rig.x - rig.x) - rig.heading)
+        // Not every chance, and fewer for a weaker driver; worked out, not rolled, so a match against the computer plays the same each time.
+        const chance = (((state.tick * 2654435761 + seat * 40503) >>> 0) % 1000) / 1000
+        if (Math.abs(side) > 0.25 && Math.abs(side) < 1.5 && chance < 0.1 + 0.4 * skill) {
+          swing = 18
+          swingDir = side > 0 ? 1 : -1
+          swingRest = 150
+        }
+      }
+      if (swing > 0) {
+        swing -= 1
+        return pack({ left: swingDir < 0, right: swingDir > 0, gas: true, brake: false, fire, special, handbrake: swing > 2 })
+      }
 
       if (parking) {
         // On the pad: stop and stay. Braking a stopped car would reverse it.
