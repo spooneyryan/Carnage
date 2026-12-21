@@ -242,6 +242,20 @@ and fill again after they are emptied.
 
 Ramming hurts too, both ways, in proportion to how hard you hit.
 
+**Drift hits.** Throw the car into a slide (the handbrake, turning, at
+speed) and swing its tail into the other car, and that is an attack of its
+own: it takes up to 50 armour off them and nothing off you. How much depends
+on two things. The first is when in the drift you connect: a drift lasts a
+quarter to half a second, and the best moment is from about a sixth to a
+third of a second in. Before that the swing is still building, and after it
+the hit fades. The second is how fast you were going into the drift.
+Sparks fly off your tail while the moment is right, and the hit says
+**PERFECT DRIFT** when you caught it there. A drift hits once; a car knocked
+sideways by a crash is not drifting. The number is under **Settings**,
+Rules, Weapons, "Drift hit"; 0 turns it off and a slide in is only a ram
+again. The computer drivers throw one now and then when they are close
+beside you.
+
 **Explosive barrels** stand about every arena, red drums with a hazard flame
 on the lid. Shoot one (three machine-gun rounds, or a single cannon shell)
 and it goes up, hurting every car within 170 pixels: 50 at the middle,

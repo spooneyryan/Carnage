@@ -32,6 +32,24 @@ Items 9 to 13 are built: see "Built".
 
 Moved out of the list above when they were done.
 
+- **Drift hits** (2026-12-21; not from the list; RULES_VERSION 13). Sliding
+  sideways into a car on another side is an attack: up to the `driftDamage`
+  rule (50) off them, nothing off the drifter, in place of the ram. It is
+  worth the timing (a swing that builds over the first sixth of a second of
+  the slide, is full to a third, and fades to a third of full by 0.6 s)
+  times the speed the car went into the drift at, full at 65% of the buggy's
+  top speed. The speed going in, not the speed at contact, because a
+  handbrake drift here sheds two thirds of its speed in half a second and
+  would count lateness twice. Measured: a buggy at 610 px/s swung into a
+  parked car takes 13 off it early in the swing and 43 at the best moment.
+  Sparks off the tail mark the best moment; the hit floats "DRIFT HIT n" or
+  "PERFECT DRIFT n". The computer drivers throw one when close beside a car
+  they are hunting, about once a three-minute match. Tried in a browser in
+  split screen: a drift into the other car took 41 off, credited to the
+  drifter, with the words over both views. Not done: no meter on the HUD
+  (sparks only), and drifts are short on grass, sand and ice, where the
+  car is slower or never grips enough to swing.
+
 - **Wraparound** (2026-12-19; not from the list). A rule, with a switch of
   its own in the menu's arena window: the wall round the arena comes down
   and the arena is a torus, so a car, a bullet, a missile, a blast or a tow
