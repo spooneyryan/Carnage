@@ -32,6 +32,25 @@ Items 9 to 13 are built: see "Built".
 
 Moved out of the list above when they were done.
 
+- **A fixed camera, placed by hand and saved with the rules** (2026-12-23;
+  not from the list). A fourth view, after top-down, chase and cockpit: a
+  3D camera that stands still. Where it stands is six rules (Rules, Fixed
+  camera), so a ruleset keeps its camera and the host's is everybody's
+  online; they are measured from the middle of the arena in shares of its
+  longer side, so one place suits an arena of any size. "Place it in the
+  arena" shows the menu's arena through the camera with the computer's cars
+  at it: W A S D, E and Q, the arrows, Z and X, Shift, a drag and the wheel
+  fly it, R is the game's own place, Enter keeps it, Esc does not. Two
+  players on one screen share the one picture (a time trial keeps its
+  halves). The simulation reads none of it, and best times are filed as
+  before; `RULES_VERSION` moved to 14 because the rules table grew. Tried
+  in a browser: placing, keeping, cancelling, a ruleset saved and loaded
+  back, matches against the computer and for two players, the neon skin, a
+  wraparound arena and a two-driver time trial. Not done: a gamepad cannot
+  fly the camera, the game's own place cuts the near corners of a square or
+  tall arena on a narrow screen, and from far off the cars are small (a
+  tick marks each).
+
 - **A second skin: Neon grid** (2026-12-23; not from the list). Settings,
   Display, Skin switches the whole game between Classic and a dark,
   neon-lit look: every kind of ground, the seven cars, the guns, the

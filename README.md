@@ -319,7 +319,7 @@ B goes back, and left and right change a slider or the ◀ ▶ pickers.
 | F2 | frame rate counter (remembered) |
 | F3 | network stats, online |
 | F11, or the corner button | full screen |
-| V | change the view: top-down, chase camera, cockpit (remembered) |
+| V | change the view: top-down, chase camera, cockpit, fixed camera (remembered) |
 | R | in a time trial on this machine: start the run again |
 | − and = (or the mouse wheel) | zoom the view out and in, during a match |
 | 0 | put the view back on the car, at the Display zoom |
@@ -329,10 +329,11 @@ B goes back, and left and right change a slider or the ◀ ▶ pickers.
 The zoom keys, V and Tab give way to any key bound to driving under **Settings,
 Controls**, and the zoom lasts until the match ends.
 
-### Three ways to see it
+### Four ways to see it
 
 The same match can be watched from above, as a flat map, or in 3D: from a
-**chase camera** behind your car, or from the **cockpit**. V steps through
+**chase camera** behind your car, from the **cockpit**, or from a **fixed
+camera** that stands still and watches the arena. V steps through
 them in a match, as does the View button on a gamepad, the button on the
 pause screen, and **Settings, Display**. Nothing about the match changes with
 the view: it is the same simulation drawn another way, so each player online
@@ -345,6 +346,35 @@ chase camera in and out. Holding Tab still shows the whole arena from above.
 The 3D views need WebGL 2 and load their part of the game the first time they
 are used; **Shadows in the 3D views** under Display turns the shadows off on a
 machine that struggles with them.
+
+The **fixed camera** follows nobody, so two players on one screen share its
+one picture instead of half each (a time trial keeps its halves: each driver
+has gates of their own to see). A tick marks every car, and yours is named.
+− and = lengthen and shorten its lens.
+
+Where it stands is yours to choose, and is **saved with the rules**.
+**Rules**, Fixed camera, **Place it in the arena** puts you in the arena the
+menu has chosen, looking through the camera, with the computer's cars at it:
+
+| Key | Does |
+| --- | --- |
+| W A S D | move over the arena, level, whichever way the camera is tilted |
+| E, Q | up, down |
+| ← → | turn |
+| ↑ ↓ | tilt up, down |
+| Z, X | a longer lens, a wider one (the mouse wheel too) |
+| Shift, held | faster |
+| a drag | look round |
+| R | back to the game's own place |
+| Enter | keep it there |
+| Esc | leave it where it was |
+
+Kept, it is the Current rules' camera; save the rules under a name and that
+ruleset has it. Its six numbers are in the window too, for a nudge. The
+place is measured from the middle of the arena in shares of its longer side,
+so it is the same view on an arena of any size. Online, the host's camera is
+everybody's fixed camera, like the rest of the host's rules; whether to look
+through it is still each player's own choice.
 
 ### Two skins
 
@@ -374,7 +404,8 @@ from the garage keeps its colours.
 own: nearly every number the game plays by, from the wrecks to win, the
 time limit and armour to how fast the tank empties, the cars' top speed (up
 to 3×; the extra pays off on tarmac, since grass and dirt hold every car back), how often gas and weapons
-turn up, and each weapon's damage, charges and duration. A rule that differs
+turn up, and each weapon's damage, charges and duration, and where the fixed
+camera stands. A rule that differs
 from the game's own has a dot by it. Online, the host's rules are the ones
 played.
 
@@ -398,7 +429,7 @@ screen: the result is the match as it finished, and a rematch starts clean.
 ### Settings
 
 **Controls**: click a key to change it. **Display**:
-the skin (Classic or Neon grid), volume, the engine sound's level (or off), the view (top-down, chase camera or cockpit) and its shadows, camera zoom, screen shake, the minimap, a frame rate cap (60, 90 or
+the skin (Classic or Neon grid), volume, the engine sound's level (or off), the view (top-down, chase camera, cockpit or fixed camera) and its shadows, camera zoom, screen shake, the minimap, a frame rate cap (60, 90 or
 120 a second) and your name online. All of it is kept in the browser.
 
 ## Make it your own
