@@ -240,7 +240,10 @@ where it is for the other car.
 They hold missiles, bombs, the spread shot, the flamethrower and shields more often than anywhere else,
 and fill again after they are emptied.
 
-Ramming hurts too, both ways, in proportion to how hard you hit.
+Ramming hurts too, both ways, in proportion to how hard you hit. Two cars
+rubbing along each other grind, metal on metal, and throw sparks, louder and
+thicker the faster they slide past; it is only noise and light, and costs
+neither car anything.
 
 **Drift hits.** Throw the car into a slide (the handbrake, turning, at
 speed) and swing its tail into the other car, and that is an attack of its
@@ -352,6 +355,8 @@ to 3×; the extra pays off on tarmac, since grass and dirt hold every car back),
 turn up, and each weapon's damage, charges and duration. A rule that differs
 from the game's own has a dot by it. Online, the host's rules are the ones
 played.
+
+The × at the top, Done at the bottom, or Escape closes it.
 
 What the window holds is **Current**. Save it under a name and it is a
 **ruleset**; load one (or the game's own) back into the window, or delete

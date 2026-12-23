@@ -32,6 +32,15 @@ Items 9 to 13 are built: see "Built".
 
 Moved out of the list above when they were done.
 
+- **Grinding, and a close button on Rules** (2026-12-22; not from the list).
+  Cars rubbing along each other make a metal-on-metal grind (filtered noise
+  with a ringing squeal and a judder, pitched by how fast they slide) and
+  spray sparks from the contact. It is presentation only: the renderer finds
+  the contact in the state it draws, so the simulation and online play are
+  unchanged. The Rules window has a × beside its title. Tried in a browser:
+  two cars held side by side sliding opposite ways threw up to 138 sparks
+  at once and brought the grind up; pulled apart, it stopped.
+
 - **A Rules window, rulesets, and an end that plays on** (2026-12-22; not
   from the list). The rules left Settings for a window of their own (the
   menu's Rules link, between Workshop and Settings), which always edits
