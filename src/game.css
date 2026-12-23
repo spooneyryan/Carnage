@@ -206,6 +206,12 @@ input[type="range"] { accent-color: var(--accent); }
 /* A rule off the game's own value. */
 .rule.changed .rule-name::before { content: "\25CF"; color: var(--accent); margin-right: 6px; font-size: 10px; vertical-align: middle; }
 
+/* A window's title with its close button beside it. */
+.panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 10px; }
+.panel-head h2 { margin: 0; }
+button.close { font-size: 26px; line-height: 1; padding: 2px 12px 6px; }
+button.close:hover { border-color: var(--accent); color: var(--accent); }
+
 /* -- the rules window's rulesets ----------------------------------------------------------- */
 
 .rulesets { border: 1px solid var(--accent); border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; background: color-mix(in srgb, var(--accent) 6%, transparent); }

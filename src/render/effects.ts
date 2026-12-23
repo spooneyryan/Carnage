@@ -92,6 +92,8 @@ export interface Effects {
   burst(slot: BurstSlot, x: number, y: number, extra?: number): void
   puff(x: number, y: number, kind: Particle['kind'], vx?: number, vy?: number, size?: number): void
   sparks(x: number, y: number, count: number, colour?: string): void
+  /** Sparks thrown one way, (dx, dy) a unit direction, or the other way as often: the spray off two cars grinding. */
+  spray(x: number, y: number, count: number, dx: number, dy: number, colour?: string): void
   skid(x0: number, y0: number, x1: number, y1: number): void
   scorch(x: number, y: number, r: number): void
   float(x: number, y: number, text: string, colour: string): void
@@ -143,6 +145,16 @@ export function createEffects(): Effects {
         const a = Math.random() * Math.PI * 2
         const s = 120 + Math.random() * 380
         particles.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 0.25, max: 0.25, size: 2.5, grow: -6, colour, kind: 'spark' })
+      }
+    },
+    spray(x, y, count, dx, dy, colour = '#ffd27a') {
+      for (let i = 0; i < count; i += 1) {
+        if (particles.length >= MAX_PARTICLES) particles.shift()
+        const way = Math.random() < 0.5 ? 1 : -1
+        const a = Math.atan2(dy * way, dx * way) + (Math.random() - 0.5) * 0.9
+        const s = 200 + Math.random() * 420
+        const life = 0.3 + Math.random() * 0.3
+        particles.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life, max: life, size: 3.5 + Math.random() * 2, grow: -6, colour, kind: 'spark' })
       }
     },
     skid(x0, y0, x1, y1) {

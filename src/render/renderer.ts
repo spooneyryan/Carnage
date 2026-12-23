@@ -17,14 +17,22 @@
 
 import { createViewCamera, type ViewCamera } from '@ccllc/arcade/render'
 import type { SpriteAsset } from '@ccllc/arcade/sprite'
-import { BASE_RADIUS, DRIFT_SLIDE, GATE_RADIUS, PAD_RADIUS, RAMP_LENGTH, RAMP_WIDTH, TILE, TPS, driftPower, driftThreat, gapX, gapY, maxHp, objectiveFor, sameSide, teamOf, trialClock, type Car, type GameEvent, type Objective, type PickupKind, type State } from '../sim/index.js'
+import { AIR_OVER, BASE_RADIUS, DRIFT_SLIDE, GATE_RADIUS, PAD_RADIUS, RAMP_LENGTH, RAMP_WIDTH, TILE, TPS, driftPower, driftThreat, gapX, gapY, maxHp, objectiveFor, sameSide, teamOf, trialClock, tuneOf, type Car, type GameEvent, type Objective, type PickupKind, type State } from '../sim/index.js'
 import type { Workshop } from '../store.js'
 import { LIVERIES, PICKUP_LABELS, drawBarrel, drawBase, drawCar, drawCrate, drawFlag, drawGate, drawMine, drawPad, drawPickup, drawRamp, drawZipper } from './art.js'
 
 /** A seat's colour: its side's, so teammates match and every car in a free-for-all has its own. */
 const paint = (state: State, seat: number): string => LIVERIES[teamOf(state, seat) % LIVERIES.length]!
+
+/** Two cars this close (pixels beyond their discs touching) are in contact. */
+const GRIND_SLACK = 4
+/** Sliding past each other slower than this is only leaning; at GRIND_FULL it is a full grind. */
+const GRIND_MIN = 40
+const GRIND_FULL = 520
+const GRIND_SPARKS = ['#ffd27a', '#ffb23c', '#fff3c4', '#ff8a3c']
 import { createEffects, type Effects } from './effects.js'
 import { createEngineSound } from './engine.js'
+import { createGrindSound } from './grind.js'
 import { createSounds, type Sounds } from './sounds.js'
 import { createTerrain, type Terrain } from './terrain.js'
 import type { Projector, Scene3d } from './three/scene.js'
@@ -108,8 +116,9 @@ export function viewZoom(view: View, zoom: number): number {
 export function createRenderer(): Renderer {
   const effectsSound = createSounds()
   const engine = createEngineSound()
-  // One unlock for both: the one-shots and the engines' own audio.
-  const sounds: Sounds = { ...effectsSound, resume: () => Promise.all([effectsSound.resume(), engine.resume()]).then(() => undefined) }
+  const grind = createGrindSound()
+  // One unlock for them all: the one-shots, the engines' own audio and the grind.
+  const sounds: Sounds = { ...effectsSound, resume: () => Promise.all([effectsSound.resume(), engine.resume(), grind.resume()]).then(() => undefined) }
   const effects = createEffects()
   let terrain: Terrain | null = null
   let terrainOf: unknown = null
@@ -184,6 +193,74 @@ export function createRenderer(): Renderer {
     for (const view of views) if (view.seat === seat) kick(seat, amount)
   }
 
+  /**
+   * Cars rubbing along each other: touching (the simulation keeps them just
+   * apart, so a few pixels off counts) and sliding past one another. It is
+   * worked out here from the state being drawn, so it costs the simulation
+   * nothing and each end of an online match hears its own. Throws sparks
+   * from the contact; returns how loud the loudest grind is to whoever is
+   * listening, and how fast it slides.
+   */
+  function grinding(state: State, views: readonly View[], dt: number): { level: number; slide: number } {
+    let level = 0
+    let slide = 0
+    const { cars, world } = state
+    for (let i = 0; i < cars.length; i += 1) {
+      const a = cars[i]!
+      if (!a.alive) continue
+      const ta = tuneOf(state, a)
+      for (let j = i + 1; j < cars.length; j += 1) {
+        const b = cars[j]!
+        if (!b.alive || Math.abs(a.rig.z - b.rig.z) > AIR_OVER) continue
+        const tb = tuneOf(state, b)
+        const touch = ta.radius + tb.radius + GRIND_SLACK
+        // b where it is nearest a, across an edge of a wraparound arena.
+        const bx0 = a.rig.x + gapX(world, b.rig.x - a.rig.x)
+        const by0 = a.rig.y + gapY(world, b.rig.y - a.rig.y)
+        const far = touch + ta.reach + tb.reach
+        if (Math.abs(bx0 - a.rig.x) > far || Math.abs(by0 - a.rig.y) > far) continue
+        // The nearest pair of the discs each car is made of, one at each end.
+        let best = Infinity
+        let px = 0
+        let py = 0
+        let nx = 0
+        let ny = 0
+        for (const ra of [ta.reach, -ta.reach]) {
+          for (const rb of [tb.reach, -tb.reach]) {
+            const ax = a.rig.x + Math.cos(a.rig.heading) * ra
+            const ay = a.rig.y + Math.sin(a.rig.heading) * ra
+            const bx = bx0 + Math.cos(b.rig.heading) * rb
+            const by = by0 + Math.sin(b.rig.heading) * rb
+            const d = Math.hypot(ax - bx, ay - by)
+            if (d >= best || d < 1e-6) continue
+            best = d
+            nx = (ax - bx) / d
+            ny = (ay - by) / d
+            px = bx + nx * tb.radius
+            py = by + ny * tb.radius
+          }
+        }
+        if (best >= touch) continue
+        // How fast the two slide past each other, along the contact.
+        const along = Math.abs((a.rig.vx - b.rig.vx) * -ny + (a.rig.vy - b.rig.vy) * nx)
+        if (along < GRIND_MIN) continue
+        const strength = Math.min(1, (along - GRIND_MIN) / (GRIND_FULL - GRIND_MIN))
+        const heard = views.some((view) => view.seat === a.seat || view.seat === b.seat) ? 1 : loudness(views, state, px, py)
+        const loud = (0.35 + 0.65 * strength) * heard
+        if (loud > level) {
+          level = loud
+          slide = along
+        }
+        if (dt > 0 && Math.random() < dt * (30 + 90 * strength)) {
+          const count = 2 + Math.floor(Math.random() * (1 + 6 * strength))
+          effects.spray(px, py, count, -ny, nx, GRIND_SPARKS[Math.floor(Math.random() * GRIND_SPARKS.length)])
+          if (strength > 0.5 && Math.random() < 0.4) effects.sparks(px, py, 3, '#ffffff')
+        }
+      }
+    }
+    return { level, slide }
+  }
+
   function trackWheels(state: State): void {
     // Skid marks from the rear wheels when the car is sliding sideways, braking hard, or spinning.
     for (const car of state.cars) {
@@ -224,6 +301,7 @@ export function createRenderer(): Renderer {
         cur[car.seat] = pose(car)
       }
       engine.hush()
+      grind.hush()
       pulses.length = 0
       cameras.clear()
       placed.clear()
@@ -435,6 +513,9 @@ export function createRenderer(): Renderer {
       engine.update(state, (car) => (views.some((view) => view.seat === car.seat) ? 1 : loudness(views, state, car.rig.x, car.rig.y)), dt > 0 ? options.volume * options.engine : 0)
       effects.advance(dt)
       trackWheels(state)
+      // Two cars rubbing along each other: a grind and a spray of sparks.
+      const rub = grinding(state, views, dt)
+      grind.update(dt > 0 ? rub.level * options.volume : 0, rub.slide)
       // Smoke from the exhaust when on the gas, and from the engine when hurt.
       for (const car of state.cars) {
         if (!car.alive) continue
