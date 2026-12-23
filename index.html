@@ -17,6 +17,26 @@
       <output id="net" hidden></output>
       <button id="fullscreen" class="corner" type="button" title="Full screen (F11)">⛶</button>
 
+      <!-- Placing the fixed camera: the arena, seen through it, and what the keys do. -->
+      <aside id="camera-help" class="camera-help" aria-label="Placing the fixed camera" hidden>
+        <h2>Place the fixed camera</h2>
+        <dl class="camera-keys">
+          <dt>W A S D</dt><dd>move over the arena</dd>
+          <dt>E · Q</dt><dd>up · down</dd>
+          <dt>← →</dt><dd>turn</dd>
+          <dt>↑ ↓</dt><dd>tilt up · down</dd>
+          <dt>Z · X</dt><dd>longer · wider lens</dd>
+          <dt>Shift</dt><dd>held, faster</dd>
+          <dt>Drag</dt><dd>look round</dd>
+        </dl>
+        <p id="camera-where" class="muted" role="status"></p>
+        <div class="row">
+          <button type="button" id="camera-keep" class="primary">Keep it (Enter)</button>
+          <button type="button" id="camera-reset">The game’s own (R)</button>
+          <button type="button" id="camera-cancel">Cancel (Esc)</button>
+        </div>
+      </aside>
+
       <!-- Behind the title and the menu: the poster, blurred and dark, under a paper card. -->
       <div id="backdrop" aria-hidden="true"></div>
 
@@ -170,7 +190,7 @@
           <div id="help-pickups" class="legend"></div>
           <h3>Keys</h3>
           <div id="help-keys"></div>
-          <p class="muted">In a match: <strong>V changes the view</strong> between top-down, a chase camera and the cockpit. − and = (or the mouse wheel) zoom out and in, 0 puts the view back, hold Tab to see the whole arena, and drag to look round.</p>
+          <p class="muted">In a match: <strong>V changes the view</strong> between top-down, a chase camera, the cockpit and a fixed camera, which stands still and watches the arena: put it where you like under <strong>Rules</strong>, Fixed camera, and it is saved with the rules. − and = (or the mouse wheel) zoom out and in, 0 puts the view back, hold Tab to see the whole arena, and drag to look round.</p>
           <p class="muted"><strong>Settings, Display, Skin</strong> changes the whole look and sound of the game: Classic, or Neon grid, the same arena at night, drawn in light. It changes nothing about the match, so online each player picks their own.</p>
           <p class="muted">Esc pauses · M mutes · F2 frame rate · F3 network numbers · F11 full screen. A gamepad works too: triggers drive, sticks steer, X fires, Y uses the special, B is the handbrake, Start pauses, View changes the view. On the screens the d-pad moves, A presses and B goes back.</p>
           <div class="row"><button type="button" data-go="menu" class="primary">Got it</button></div>

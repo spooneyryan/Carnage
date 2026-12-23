@@ -140,6 +140,7 @@ export function buildDisplayTab(host: HTMLElement): void {
     skin,
     view,
     check('shadows', 'Shadows in the 3D views'),
+    el('p', { class: 'muted' }, 'The fixed camera stands where the rules put it: Rules on the menu, Fixed camera, Place it in the arena.'),
     range('volume', 'Volume', 0, 1, 0.05, (v) => `${Math.round(v * 100)}%`),
     range('engine', 'Engine sound', 0, 1, 0.05, (v) => (v > 0 ? `${Math.round(v * 100)}%` : 'off')),
     range('zoom', 'Camera zoom', 0.5, 1.6, 0.05, (v) => `${v.toFixed(2)}×`),

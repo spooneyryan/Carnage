@@ -7,9 +7,11 @@
 //
 // The same match can be seen from a car instead: `use3d` hands over the 3D
 // scene (render/three/scene.ts, loaded only when asked for), and a view of
-// 'chase' or 'cockpit' draws through it. What makes the sounds, the smoke and
+// 'chase', 'cockpit' or 'fixed' draws through it: behind the car, inside it,
+// or from a camera that stands where the rules put it (camera.ts) and shows
+// every driver here the one picture. What makes the sounds, the smoke and
 // the shake is shared; only the picture changes, so a player can switch
-// between the three in the middle of a match.
+// between them all in the middle of a match.
 //
 // Between fixed ticks the cars are drawn where they would be part-way to
 // the next one (`capture` after every step, `alpha` at draw time), so motion
@@ -39,11 +41,12 @@ import { createSounds, type Sounds } from './sounds.js'
 import { NEON, neon, skinVersion } from './skin.js'
 import { createTerrain, type Terrain } from './terrain.js'
 import type { Projector, Scene3d } from './three/scene.js'
+import { cameraOf, type FixedCamera } from './camera.js'
 
-/** How a match is looked at: from above, from behind the car, or from its driver's seat. */
-export type ViewMode = 'top' | 'chase' | 'cockpit'
-export const VIEW_MODES: readonly ViewMode[] = ['top', 'chase', 'cockpit']
-export const VIEW_NAMES: Record<ViewMode, string> = { top: 'Top-down', chase: 'Chase camera', cockpit: 'Cockpit' }
+/** How a match is looked at: from above, from behind the car, from its driver's seat, or from a camera that stands where the rules put it. */
+export type ViewMode = 'top' | 'chase' | 'cockpit' | 'fixed'
+export const VIEW_MODES: readonly ViewMode[] = ['top', 'chase', 'cockpit', 'fixed']
+export const VIEW_NAMES: Record<ViewMode, string> = { top: 'Top-down', chase: 'Chase camera', cockpit: 'Cockpit', fixed: 'Fixed camera' }
 export const normalizeView = (value: unknown): ViewMode => (VIEW_MODES.includes(value as ViewMode) ? (value as ViewMode) : 'top')
 
 export interface View {
@@ -75,6 +78,10 @@ export interface RenderOptions {
   view?: ViewMode
   /** Real shadows in the 3D views; a dark patch under each car when off. */
   shadows?: boolean
+  /** Where the fixed view's camera stands, when that is not where the match's rules put it: one being placed. */
+  camera?: FixedCamera
+  /** Nobody here is driving, so no car is picked out as the viewer's own: the match behind a camera being placed. */
+  watching?: boolean
 }
 
 /** Below this zoom a car is a few pixels long, so each also gets a marker in its colour. */
@@ -592,6 +599,7 @@ export function createRenderer(): Renderer {
           time,
           alpha,
           view: mode,
+          fixed: options.camera ?? cameraOf(state.rules, state.world),
           zoom: options.zoom,
           shadows: options.shadows ?? true,
           poseAt: (seat) => poseAt(state, seat, alpha),
@@ -610,9 +618,13 @@ export function createRenderer(): Renderer {
           ctx.rect(view.x, view.y, view.w, view.h)
           ctx.clip()
           ctx.clearRect(view.x, view.y, view.w, view.h)
-          drawOverlay3d(ctx, state, projector, (seat) => poseAt(state, seat, alpha), effects, time, mode)
+          if (mode === 'fixed') {
+            // One picture for every driver here, or (a time trial on a split screen) one each from the same place.
+            const seats = options.watching ? [] : projectors.length === views.length ? [view.seat] : views.map((own) => own.seat)
+            drawOverlayFixed(ctx, state, projector, (seat) => poseAt(state, seat, alpha), effects, time, seats)
+          } else drawOverlay3d(ctx, state, projector, (seat) => poseAt(state, seat, alpha), effects, time, mode)
           ctx.restore()
-          if (options.minimap && terrain) drawMinimap(ctx, state, view, terrain, 0, 0, 0, 0, projector)
+          if (options.minimap && terrain) drawMinimap(ctx, state, view, terrain, 0, 0, 0, 0, projector, mode === 'fixed')
         }
         return
       }
@@ -1262,7 +1274,7 @@ function drawGoal(ctx: CanvasRenderingContext2D, state: State, goal: Objective |
 
 const PICKUP_DOT: Record<string, string> = { gas: '#ff5a3c', repair: '#55e07a', token: '#ffcf3c' }
 
-function drawMinimap(ctx: CanvasRenderingContext2D, state: State, view: View, terrain: Terrain, cx: number, cy: number, halfW: number, halfH: number, eye?: Projector): void {
+function drawMinimap(ctx: CanvasRenderingContext2D, state: State, view: View, terrain: Terrain, cx: number, cy: number, halfW: number, halfH: number, eye?: Projector, standing = false): void {
   const world = state.world
   const width = Math.min(200, view.w * 0.22)
   const height = (width * world.height) / world.width
@@ -1351,10 +1363,11 @@ function drawMinimap(ctx: CanvasRenderingContext2D, state: State, view: View, te
     ctx.stroke()
   }
   if (eye) {
-    // In 3D there is no rectangle of ground in view: a wedge from the car, the way the camera faces.
-    const car = state.cars[view.seat]
-    const px = x + (car ? car.rig.x : eye.x) * k
-    const py = y + (car ? car.rig.y : eye.y) * k
+    // In 3D there is no rectangle of ground in view: a wedge from the car, the way the camera faces. A camera that
+    // stands still has its wedge where it stands, or at the edge of the map nearest that.
+    const car = standing ? undefined : state.cars[view.seat]
+    const px = x + Math.max(-4, Math.min(world.width + 4, car ? car.rig.x : eye.x)) * k
+    const py = y + Math.max(-4, Math.min(world.height + 4, car ? car.rig.y : eye.y)) * k
     ctx.fillStyle = 'rgba(255,255,255,0.22)'
     ctx.strokeStyle = 'rgba(255,255,255,0.6)'
     ctx.lineWidth = 1
@@ -1424,6 +1437,85 @@ function edgeArrow(ctx: CanvasRenderingContext2D, eye: Projector, x: number, y: 
   ctx.fillStyle = '#fff'
   ctx.fillText(words, lx, ly)
   ctx.restore()
+}
+
+/**
+ * Over the fixed camera's picture. It follows nobody, so there is no sight
+ * and no arrow to what is out of it: words off things, a tick over every
+ * car, and each driver here has their own car and where it should be going
+ * picked out, since from far off one car looks much like another.
+ */
+function drawOverlayFixed(ctx: CanvasRenderingContext2D, state: State, eye: Projector, poseOf: (seat: number) => Pose, effects: Effects, time: number, seats: readonly number[]): void {
+  const view = eye.view
+  const inside = (p: { x: number; y: number; ahead: boolean }, pad: number): boolean => p.ahead && p.x > view.x + pad && p.x < view.x + view.w - pad && p.y > view.y + pad && p.y < view.y + view.h - pad
+
+  ctx.textAlign = 'center'
+  ctx.font = '800 16px system-ui, sans-serif'
+  for (const f of effects.floats) {
+    const p = eye.toScreen(f.x, f.y, 44 + f.age * 46)
+    if (!inside(p, -60)) continue
+    ctx.globalAlpha = Math.max(0, 1 - f.age / 1.3)
+    ctx.fillStyle = '#000'
+    ctx.fillText(f.text, p.x + 2, p.y + 2)
+    ctx.fillStyle = f.colour
+    ctx.fillText(f.text, p.x, p.y)
+  }
+  ctx.globalAlpha = 1
+
+  ctx.lineJoin = 'round'
+  for (const car of state.cars) {
+    if (!car.alive) continue
+    const at = poseOf(car.seat)
+    const p = eye.toScreen(at.x, at.y, 58)
+    if (!inside(p, 4)) continue
+    const own = seats.includes(car.seat)
+    const half = own ? 9 : 6
+    ctx.fillStyle = paint(state, car.seat)
+    ctx.strokeStyle = own ? '#fff' : 'rgba(0,0,0,0.75)'
+    ctx.lineWidth = own ? 2.5 : 2
+    ctx.beginPath()
+    ctx.moveTo(p.x - half, p.y - half * 1.4)
+    ctx.lineTo(p.x + half, p.y - half * 1.4)
+    ctx.lineTo(p.x, p.y)
+    ctx.closePath()
+    ctx.fill()
+    ctx.stroke()
+    // A driver here is named, or numbered when two share the screen; the rest only if they have a name.
+    const words = car.name || (!own ? '' : seats.length > 1 ? `P${seats.indexOf(car.seat) + 1}` : 'YOU')
+    if (words) {
+      ctx.font = `${own ? 800 : 700} ${own ? 14 : 12}px Bahnschrift, system-ui, sans-serif`
+      ctx.strokeStyle = 'rgba(0,0,0,0.75)'
+      ctx.lineWidth = 4
+      ctx.strokeText(words, p.x, p.y - half * 1.4 - 5)
+      ctx.fillText(words, p.x, p.y - half * 1.4 - 5)
+    }
+  }
+
+  // Where each driver here should be going in the mode; one mark where two are sent to the same place.
+  const marked = new Set<string>()
+  for (const seat of seats) {
+    const goal = objectiveFor(state, seat)
+    if (!goal || goal.what === 'car') continue
+    const key = `${Math.round(goal.x)},${Math.round(goal.y)}`
+    if (marked.has(key)) continue
+    marked.add(key)
+    const p = eye.toScreen(goal.x, goal.y, 70)
+    if (!inside(p, 30)) continue
+    const py = p.y - Math.abs(Math.sin(time * 4)) * 8
+    ctx.font = '800 12px Bahnschrift, system-ui, sans-serif'
+    ctx.fillStyle = seats.length > 1 ? paint(state, seat) : '#ffe27a'
+    ctx.strokeStyle = '#000'
+    ctx.lineWidth = 2
+    ctx.beginPath()
+    ctx.moveTo(p.x - 9, py - 10)
+    ctx.lineTo(p.x + 9, py - 10)
+    ctx.lineTo(p.x, py)
+    ctx.closePath()
+    ctx.fill()
+    ctx.stroke()
+    ctx.strokeText(GOAL_WORDS[goal.what], p.x, py - 15)
+    ctx.fillText(GOAL_WORDS[goal.what], p.x, py - 15)
+  }
 }
 
 function drawOverlay3d(ctx: CanvasRenderingContext2D, state: State, eye: Projector, poseOf: (seat: number) => Pose, effects: Effects, time: number, mode: ViewMode): void {

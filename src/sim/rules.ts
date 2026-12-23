@@ -8,8 +8,17 @@
 // Anything that changes how a match plays moves RULES_VERSION, which is in
 // the pairing token: two builds that disagree about the rules refuse to pair
 // rather than desync.
+//
+// One group is not played by at all: where the fixed camera stands (the
+// `cam` rules, CAMERA_GROUP). The simulation never reads it. It is here
+// because a camera is placed for a set of rules: saved with them under a
+// ruleset's name, and the host's goes to both machines. Adding it changed
+// what the table holds, so it moved RULES_VERSION too.
 
-export const RULES_VERSION = 13
+export const RULES_VERSION = 14
+
+/** The group of rules that says where the fixed camera stands (render/camera.ts reads them). */
+export const CAMERA_GROUP = 'Fixed camera'
 
 export interface RuleSpec {
   key: keyof Rules
@@ -93,6 +102,16 @@ export interface Rules {
   trialLimit: number
   /** A wraparound arena, off one edge and on at the other: 0 no, 1 both ways, 2 side to side, 3 top to bottom. */
   wrap: number
+  /** The fixed camera: where it stands, across and down from the middle of the arena, as a percentage of the arena's longer side. */
+  camX: number
+  camY: number
+  /** How high it stands, as a percentage of the arena's longer side. */
+  camHeight: number
+  /** Which way it looks, in degrees clockwise from up the arena, and how far below level. */
+  camTurn: number
+  camTilt: number
+  /** How wide its lens is: the angle it sees from top to bottom, in degrees. */
+  camLens: number
 }
 
 export const RULE_SPECS: readonly RuleSpec[] = [
@@ -172,7 +191,19 @@ export const RULE_SPECS: readonly RuleSpec[] = [
   { key: 'trialLimit', label: 'A time trial is over after', group: 'Time trial', min: 20, max: 600, step: 10, default: 120, unit: 's', help: 'And fifteen seconds after the first car home, if that is sooner.' },
 
   { key: 'captureSeconds', label: 'Parked to take a pad', group: 'Bases', min: 0.5, max: 10, step: 0.5, default: 3, unit: 's', help: "From grey. One of the other car's takes twice as long: it goes grey on the way." },
+
+  // Where the fixed camera stands. Measured from the middle of the arena in shares of its longer side, so it is the
+  // same place, looking at the same thing, on an arena of any size or shape.
+  { key: 'camX', label: 'Across from the middle', group: CAMERA_GROUP, min: -150, max: 150, step: 0.5, default: 0, unit: '%', help: "Of the arena's longer side: 0 is the middle, under 0 to the left of it, over 0 to the right." },
+  { key: 'camY', label: 'Down from the middle', group: CAMERA_GROUP, min: -150, max: 150, step: 0.5, default: 76.5, unit: '%', help: "Of the arena's longer side: 0 is the middle, under 0 toward the top, over 0 toward the bottom." },
+  { key: 'camHeight', label: 'Height', group: CAMERA_GROUP, min: 0.5, max: 250, step: 0.5, default: 75, unit: '%', help: "Of the arena's longer side." },
+  { key: 'camTurn', label: 'Looking', group: CAMERA_GROUP, min: 0, max: 359, step: 1, default: 0, unit: '°', help: 'Clockwise from up the arena: 0 looks up it, 90 to the right, 180 down it.' },
+  { key: 'camTilt', label: 'Tilted down', group: CAMERA_GROUP, min: -30, max: 89, step: 1, default: 47, unit: '°', help: 'Below level: 0 looks at the horizon, 89 straight down.' },
+  { key: 'camLens', label: 'Lens', group: CAMERA_GROUP, min: 20, max: 110, step: 1, default: 42, unit: '°', help: 'How much it sees, top to bottom. A small number is a long lens, from far off.' },
 ]
+
+/** The rules that place the fixed camera, which no match is played by. */
+export const CAMERA_KEYS: ReadonlyArray<keyof Rules> = RULE_SPECS.filter((spec) => spec.group === CAMERA_GROUP).map((spec) => spec.key)
 
 export function defaultRules(): Rules {
   const rules = {} as Record<string, number>

@@ -22,6 +22,7 @@ import { LIVERY_NAMES, PICKUP_LABELS, drawPickupIcon } from './render/art.js'
 import { VIEW_MODES, VIEW_NAMES, createRenderer, normalizeView, type View, type ViewMode } from './render/renderer.js'
 import type { Scene3d } from './render/three/scene.js'
 import { NEON, neon, normalizeSkin, setSkin, skinId } from './render/skin.js'
+import { cameraOf, cameraRules, clampCamera, describeCamera, dragCamera, flyCamera, type FixedCamera } from './render/camera.js'
 import { createSession, type OnlineSession } from './net/session.js'
 import {
   GAME_MODES,
@@ -43,6 +44,7 @@ import {
   trialTicks,
   buildMatch,
   cleanName,
+  defaultRules,
   drainEvents,
   normalizeSetup,
   restore,
@@ -53,7 +55,7 @@ import {
   type Rules,
   type State,
 } from './sim/index.js'
-import { ACTIONS, ACTION_LABELS, CURRENT_RULES, DEFAULT_RULES, GENERATED_ARENAS, arenaChoices, chosenLayout, isGenerated, loadBindings, loadRulesets, loadWorkshop, preferences, readTestArena, rulesFor, saveRules, saveTrialBest, savedChoice, trialBest, trialKey, type KeySet, type Workshop } from './store.js'
+import { ACTIONS, ACTION_LABELS, CURRENT_RULES, DEFAULT_RULES, GENERATED_ARENAS, arenaChoices, chosenLayout, isGenerated, loadBindings, loadRules, loadRulesets, loadWorkshop, preferences, readTestArena, rulesFor, saveRules, saveTrialBest, savedChoice, trialBest, trialKey, type KeySet, type Workshop } from './store.js'
 import { buildControlsTab, buildDisplayTab } from './ui/settings.js'
 import { buildRulesWindow } from './ui/rules.js'
 import { celebrate } from './ui/celebrate.js'
@@ -128,7 +130,7 @@ let viewHinted = false
 function hintView(): void {
   if (viewHinted || chosenView() !== 'top') return
   viewHinted = true
-  toast('V changes the view: top-down, chase camera, cockpit', 3600)
+  toast('V changes the view: top-down, chase camera, cockpit, fixed camera', 3600)
 }
 
 type Mode = 'attract' | 'local' | 'cpu' | 'online'
@@ -563,6 +565,8 @@ function chosenSetup(least = 1): MatchSetup {
 
 // -- views and HUDs --------------------------------------------------------------------
 
+const divider = $('divider')
+
 function layoutViews(): void {
   const w = display.viewport.width
   const h = display.viewport.height
@@ -572,7 +576,6 @@ function layoutViews(): void {
       { seat: 0, x: 0, y: 0, w: half, h },
       { seat: 1, x: w - half, y: 0, w: half, h },
     ]
-    const divider = $('divider')
     divider.hidden = false
     divider.style.left = `${half}px`
   } else {
@@ -874,20 +877,8 @@ document.addEventListener('click', (event) => {
     show('garage')
     $('garage-seats').querySelector<HTMLButtonElement>('.picker-arrow.next')?.focus({ preventScroll: true })
   }
-  else if (go === 'rules') {
-    buildRulesWindow($('rules-sets'), $('rules-body'), {
-      changed: () => {
-        // The window holds Current: a match by these rules is a match by Current.
-        chooseRuleset(CURRENT_RULES)
-        rulesTouched = true
-        // Wraparound is a rule with a switch on the menu too.
-        showWrap()
-        showModeSummary()
-      },
-      listed: () => fillRulesets(),
-    })
-    show('rules')
-  } else if (go === 'settings') {
+  else if (go === 'rules') openRules()
+  else if (go === 'settings') {
     buildControlsTab($('tab-controls'))
     buildDisplayTab($('tab-display'))
     show('settings')
@@ -899,6 +890,118 @@ document.addEventListener('click', (event) => {
     leaveRules()
     show('menu')
   }
+})
+
+/** The rules window, built on what Current holds now; `note` is a line of news for its status. */
+function openRules(note = ''): void {
+  const built = buildRulesWindow($('rules-sets'), $('rules-body'), {
+    changed: () => {
+      // The window holds Current: a match by these rules is a match by Current.
+      chooseRuleset(CURRENT_RULES)
+      rulesTouched = true
+      // Wraparound is a rule with a switch on the menu too.
+      showWrap()
+      showModeSummary()
+    },
+    listed: () => fillRulesets(),
+    place: () => startPlacing(),
+  })
+  show('rules')
+  if (note) built.say(note)
+}
+
+// -- placing the fixed camera ---------------------------------------------------------------
+//
+// The fixed camera (render/camera.ts) stands where the rules put it, and the
+// way to put it somewhere is to go and stand there: the Rules window's
+// "Place it in the arena" shows the arena on the menu through the camera,
+// with the computer's cars at it, and the keys fly it about. Enter keeps
+// where it is as Current's camera; a ruleset saved from there keeps it too.
+
+/** The camera being placed, where it is now; null when none is. */
+let placing: FixedCamera | null = null
+const cameraKeys = new Set<string>()
+const FLY_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'KeyZ', 'KeyX', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'ShiftLeft', 'ShiftRight'])
+let cameraWords = ''
+
+function startPlacing(): void {
+  // The arena the menu has chosen, by the rules the window holds.
+  if (rulesTouched || !state || mode !== 'attract') {
+    startAttract()
+    rulesTouched = false
+  }
+  if (!state) return
+  load3d()
+  placing = cameraOf(loadRules(), state.world)
+  cameraKeys.clear()
+  show(null)
+  $('camera-help').hidden = false
+  if (!scene3d) toast('Loading the 3D view…', 1800)
+}
+
+/** Leave the arena for the rules window again, with the camera kept where it is or left where it was. */
+function stopPlacing(keep: boolean): void {
+  if (!placing) return
+  const kept = keep && state ? cameraRules(placing, state.world) : null
+  placing = null
+  cameraKeys.clear()
+  $('camera-help').hidden = true
+  if (kept) {
+    saveRules({ ...loadRules(), ...kept })
+    // The window holds Current: a match seen from this camera is a match by Current.
+    chooseRuleset(CURRENT_RULES)
+    rulesTouched = true
+  }
+  openRules(kept ? 'The camera is placed. Save these rules under a name to keep it with them.' : '')
+}
+
+/** Once a frame while a camera is being placed: the held keys move it, and the panel says where it is. */
+function flyPlacing(dt: number): void {
+  if (!placing || !state) return
+  const key = (code: string): number => (cameraKeys.has(code) ? 1 : 0)
+  placing = flyCamera(
+    placing,
+    {
+      forward: key('KeyW') - key('KeyS'),
+      strafe: key('KeyD') - key('KeyA'),
+      rise: key('KeyE') - key('KeyQ'),
+      turn: key('ArrowRight') - key('ArrowLeft'),
+      tilt: key('ArrowDown') - key('ArrowUp'),
+      lens: key('KeyX') - key('KeyZ'),
+      fast: cameraKeys.has('ShiftLeft') || cameraKeys.has('ShiftRight'),
+    },
+    Math.min(0.1, dt),
+    state.world,
+  )
+  const words = describeCamera(cameraRules(placing, state.world))
+  if (words !== cameraWords) {
+    cameraWords = words
+    $('camera-where').textContent = `${words}.`
+  }
+}
+
+// First in line for the keys, and the last to hear them: while a camera is being placed nothing else on the page
+// takes a key but the function keys (full screen, the frame rate).
+window.addEventListener(
+  'keydown',
+  (event) => {
+    if (!placing || /^F\d+$/.test(event.code)) return
+    event.stopImmediatePropagation()
+    event.preventDefault()
+    if (event.code === 'Enter' || event.code === 'NumpadEnter') stopPlacing(true)
+    else if (event.code === 'Escape') stopPlacing(false)
+    else if (event.code === 'KeyR' && state) placing = cameraOf(defaultRules(), state.world)
+    else if (FLY_KEYS.has(event.code)) cameraKeys.add(event.code)
+  },
+  true,
+)
+window.addEventListener('keyup', (event) => cameraKeys.delete(event.code), true)
+window.addEventListener('blur', () => cameraKeys.clear())
+$('camera-keep').addEventListener('click', () => stopPlacing(true))
+$('camera-cancel').addEventListener('click', () => stopPlacing(false))
+$('camera-reset').addEventListener('click', () => {
+  if (placing && state) placing = cameraOf(defaultRules(), state.world)
+  canvas.focus({ preventScroll: true })
 })
 
 /** Back from the rules window: the picker relisted, and the match behind the menu on the rules it now has. */
@@ -1183,6 +1286,34 @@ const endDrag = (event: PointerEvent): void => {
 canvas.addEventListener('pointerup', endDrag)
 canvas.addEventListener('pointercancel', endDrag)
 
+// A camera being placed is looked round with a drag too, and the wheel is its lens.
+let cameraDrag: { x: number; y: number; id: number } | null = null
+canvas.addEventListener('pointerdown', (event) => {
+  if (!placing || event.button !== 0) return
+  cameraDrag = { x: event.clientX, y: event.clientY, id: event.pointerId }
+  try {
+    canvas.setPointerCapture(event.pointerId)
+  } catch {
+    // As above: the drag still works while the pointer stays over the canvas.
+  }
+})
+canvas.addEventListener('pointermove', (event) => {
+  if (!cameraDrag || event.pointerId !== cameraDrag.id) return
+  if (placing && state) placing = dragCamera(placing, event.clientX - cameraDrag.x, event.clientY - cameraDrag.y, display.viewport.height, state.world)
+  cameraDrag.x = event.clientX
+  cameraDrag.y = event.clientY
+})
+const endCameraDrag = (event: PointerEvent): void => {
+  if (cameraDrag && event.pointerId === cameraDrag.id) cameraDrag = null
+}
+canvas.addEventListener('pointerup', endCameraDrag)
+canvas.addEventListener('pointercancel', endCameraDrag)
+canvas.addEventListener('wheel', (event) => {
+  if (!placing || !state) return
+  event.preventDefault()
+  placing = clampCamera({ ...placing, fov: placing.fov + (event.deltaY < 0 ? -2 : 2) }, state.world)
+}, { passive: false })
+
 // -- the loop ------------------------------------------------------------------------------
 
 let frames = 0
@@ -1221,10 +1352,15 @@ createLoop({
     syncSkin()
     display.clear(neon() ? NEON.night : '#120e0b')
     pollViewButton()
-    // The 3D canvas shows only while a 3D view is being drawn on it.
-    const view: ViewMode = mode !== 'attract' && scene3d && !overviewHeld ? chosenView() : 'top'
+    flyPlacing(dt)
+    // The 3D canvas shows only while a 3D view is being drawn on it. A camera being placed is looked through, over
+    // the match behind the menu; until the 3D scene has arrived that match is seen from above.
+    const view: ViewMode = !scene3d ? 'top' : placing ? 'fixed' : mode !== 'attract' && !overviewHeld ? chosenView() : 'top'
     if (canvas3d.hidden !== (view === 'top' || !current)) canvas3d.hidden = view === 'top' || !current
     if (!current) return
+    // The fixed camera shows two drivers on one screen the one picture: no line down the middle of it.
+    const whole = view === 'fixed' && !current.trial
+    if (mode === 'local' && divider.hidden !== whole) divider.hidden = whole
     // A finished attract match starts over; a real one shows its result a moment later.
     if (mode === 'attract' && current.over) {
       startAttract()
@@ -1247,12 +1383,14 @@ createLoop({
     renderer.draw(ctx, current, blend, views, paused ? 0 : dt * (afterglow ? glowSpeed() : 1), {
       zoom: preferences.get('zoom') * (mode === 'attract' ? 0.8 : 1),
       shake: preferences.get('shake') && !afterglow,
-      minimap: preferences.get('minimap') && mode !== 'attract',
+      minimap: preferences.get('minimap') && (mode !== 'attract' || placing !== null),
       volume: muted || mode === 'attract' ? 0 : preferences.get('volume') * (afterglow ? 0.45 : 1),
       overview: overviewHeld && mode !== 'attract',
       engine: preferences.get('engine'),
       view,
       shadows: preferences.get('shadows'),
+      camera: placing ?? undefined,
+      watching: placing !== null,
     })
     }
     for (let i = 0; i < huds.length; i += 1) {

@@ -3,7 +3,8 @@
 // the rulesets on the menu's picker; above the rules, a ruleset can be
 // loaded into it, and what it holds saved under a name.
 
-import { RULE_SPECS, defaultRules, type Rules } from '../sim/index.js'
+import { CAMERA_GROUP, RULE_SPECS, defaultRules, type Rules } from '../sim/index.js'
+import { describeCamera } from '../render/camera.js'
 import { DEFAULT_RULES, RULESET_NAME_LENGTH, cleanRulesetName, deleteRuleset, loadRules, loadRulesets, reservedRulesetName, rulesFor, saveRules, saveRuleset, savedChoice } from '../store.js'
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, string> = {}, text = ''): HTMLElementTagNameMap[K] => {
@@ -20,10 +21,17 @@ export interface RulesWindowHooks {
   changed(rules: Rules): void
   /** The saved rulesets changed: one was saved or deleted. */
   listed(): void
+  /** The fixed camera is to be placed by hand, in the arena. */
+  place(): void
+}
+
+export interface RulesWindow {
+  /** A line of news in the window's status, by the rulesets. */
+  say(text: string): void
 }
 
 /** Build the window into `sets` (the ruleset bar) and `body` (the rules), holding Current. */
-export function buildRulesWindow(sets: HTMLElement, body: HTMLElement, hooks: RulesWindowHooks): void {
+export function buildRulesWindow(sets: HTMLElement, body: HTMLElement, hooks: RulesWindowHooks): RulesWindow {
   let rules = loadRules()
   const shows: Array<() => void> = []
 
@@ -38,6 +46,18 @@ export function buildRulesWindow(sets: HTMLElement, body: HTMLElement, hooks: Ru
       body.append(fieldset)
       groups.set(spec.group, fieldset)
       group = fieldset
+      // The camera is placed by flying it round the arena; its numbers are below for a nudge.
+      if (spec.group === CAMERA_GROUP) {
+        const where = el('p', { class: 'muted camera-where' })
+        const place = el('button', { type: 'button', class: 'primary' }, 'Place it in the arena')
+        place.addEventListener('click', () => hooks.place())
+        const row = el('div', { class: 'row camera-row' })
+        row.append(place, el('span', { class: 'muted' }, 'Where the Fixed camera view watches a match from: V in a match, or Settings, Display. Online it is the host’s.'))
+        fieldset.append(row, where)
+        shows.push(() => {
+          where.textContent = `It stands ${describeCamera(rules).replace(/^O/, 'o')}.`
+        })
+      }
     }
     const row = el('label', { class: 'rule' })
     const name = el('span', { class: 'rule-name' }, spec.label)
@@ -57,7 +77,7 @@ export function buildRulesWindow(sets: HTMLElement, body: HTMLElement, hooks: Ru
       rules = { ...rules, [spec.key]: Number(input.value) }
       saveRules(rules)
       rules = loadRules()
-      show()
+      showAll()
       markLoaded('')
       hooks.changed(rules)
     })
@@ -167,4 +187,10 @@ export function buildRulesWindow(sets: HTMLElement, body: HTMLElement, hooks: Ru
   const intro = el('p', { class: 'muted' }, 'These are the Current rules, one of the rulesets on the menu. Change one and the menu plays by Current. Save them under a name to pick them on the menu later.')
   sets.append(intro, loadRow, saveRow, status)
   fillPick()
+  showAll()
+  return {
+    say(text) {
+      status.textContent = text
+    },
+  }
 }

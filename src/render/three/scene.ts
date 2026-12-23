@@ -3,7 +3,7 @@
 // This draws exactly what the top-down renderer draws, from the same state,
 // with three.js: the arena stood up into rock and concrete (ground.ts), the
 // seven cars as models (cars.ts), and a camera riding behind or inside each
-// view's car (rig.ts). Like the canvas renderer it reads the simulation and
+// view's car (rig.ts), or one standing where the rules put it (../camera.ts). Like the canvas renderer it reads the simulation and
 // writes nothing back, so a player can change views in the middle of a match,
 // and two players online can each be in a different one.
 //
@@ -42,8 +42,9 @@ import { CHASE_DISTANCE, type Pose } from './rig.js'
 import { NEON, neon, skinId, skinVersion } from '../skin.js'
 import { NEON_LOOKS } from '../terrain-neon.js'
 import { TRAIL_LIFE } from '../effects.js'
+import { fixedShot, type FixedCamera } from '../camera.js'
 
-export type View3d = 'chase' | 'cockpit'
+export type View3d = 'chase' | 'cockpit' | 'fixed'
 
 export interface Frame3d {
   state: State
@@ -51,6 +52,8 @@ export interface Frame3d {
   dt: number
   time: number
   view: View3d
+  /** Where the fixed camera stands (camera.ts): what the 'fixed' view is seen from. */
+  fixed: FixedCamera
   /** The Display zoom: nearer is bigger. */
   zoom: number
   shadows: boolean
@@ -1320,6 +1323,19 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
     }
   }
 
+  /**
+   * Point the fixed camera: where the rules stand it, whatever the cars do.
+   * It may stand a long way back from a big arena, so its lens reaches
+   * further than a camera riding with a car has to; the keys that zoom a
+   * view lengthen and shorten its lens.
+   */
+  function aimFixed(frame: Frame3d, view: View, camera: THREE.PerspectiveCamera): void {
+    const world = frame.state.world
+    camera.near = 12
+    camera.far = Math.max(9000, Math.max(world.width, world.height) * 6)
+    stage.aimAt(camera, fixedShot(frame.fixed), Math.max(10, Math.min(120, frame.fixed.fov / frame.lookOf(view.seat))))
+  }
+
   return {
     resize(width, height, dpr) {
       stage.resize(width, height, dpr)
@@ -1368,17 +1384,35 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
       syncCars(frame)
       syncThings(frame)
       syncEffects(frame)
-      const rects = views.map((view) => ({ x: view.x, y: view.y, w: view.w, h: view.h, key: view.seat }))
-      const projectors = stage.render(rects, (rect, camera) => aim(frame, views[rects.indexOf(rect)]!, camera), {
+      const fixed = frame.view === 'fixed'
+      // The fixed camera shows every driver the same picture, so it is drawn once, across all their views: no split
+      // screen. But for a time trial with more than one driver here, where each has gates and crates of their own to see.
+      const shown: readonly View[] = fixed && views.length > 1 && !state.trial ? [spanOf(views)] : views
+      // The fixed camera has a lens of its own for each view, apart from the one that rides with the view's car.
+      const rects = shown.map((view) => ({ x: view.x, y: view.y, w: view.w, h: view.h, key: fixed ? `fixed${view.seat}` : view.seat }))
+      const middle: Pose = { x: state.world.width / 2, y: state.world.height / 2, heading: 0 }
+      // The haze is set for a camera beside its car. One that may stand a long way off has it begin past the far
+      // side of the arena, so the whole arena is clear from wherever it stands.
+      const fog = fixed && scene.fog instanceof THREE.Fog ? scene.fog : null
+      const haze = fog ? { near: fog.near, far: fog.far } : null
+      if (fog) {
+        const reach = Math.hypot(frame.fixed.x - middle.x, frame.fixed.y - middle.y, frame.fixed.h) + Math.hypot(state.world.width, state.world.height) / 2
+        fog.near = Math.max(fog.near, reach * 1.05)
+        fog.far = Math.max(fog.far, reach * 3.5)
+      }
+      const projectors = stage.render(rects, (rect, camera) => (fixed ? aimFixed : aim)(frame, shown[rects.indexOf(rect)]!, camera), {
         dt,
         shadows: frame.shadows,
         before(rect) {
-          showFor(state, views[rects.indexOf(rect)]!.seat)
-          nearFor(state, frame.poseAt(views[rects.indexOf(rect)]!.seat))
-          if (frame.shadows) shadowFor(state.world, frame.poseAt(views[rects.indexOf(rect)]!.seat))
+          const seat = shown[rects.indexOf(rect)]!.seat
+          // What a wraparound arena is drawn round: the view's car, or for the fixed camera the arena as it is.
+          const round = fixed ? middle : frame.poseAt(seat)
+          showFor(state, seat)
+          nearFor(state, round)
+          if (frame.shadows) shadowFor(state.world, round)
           if (frame.view !== 'cockpit') return
           // From the driver's seat, the glass and the cage round it are not in the way.
-          const own = cars.get(views[rects.indexOf(rect)]!.seat)
+          const own = cars.get(seat)
           if (!own) return
           for (const part of own.rig.cabin) part.visible = false
           own.rig.shield.visible = false
@@ -1386,7 +1420,7 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
         },
         after(rect) {
           if (frame.view !== 'cockpit') return
-          const seat = views[rects.indexOf(rect)]!.seat
+          const seat = shown[rects.indexOf(rect)]!.seat
           const own = cars.get(seat)
           if (!own) return
           for (const part of own.rig.cabin) part.visible = true
@@ -1394,14 +1428,18 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
           own.rig.ring.visible = neon() || Boolean(state.cars[seat]?.paint && PAINTS[state.cars[seat]!.paint]?.colours)
         },
       })
+      if (fog && haze) {
+        fog.near = haze.near
+        fog.far = haze.far
+      }
       const world = state.world
       return projectors.map((projector, index) => ({
         ...projector,
-        view: views[index]!,
+        view: shown[index]!,
         gapX: (d: number) => gapX(world, d),
         gapY: (d: number) => gapY(world, d),
-        // What is across an edge of a wraparound arena is shown where the camera sees it: on its own side.
-        toScreen: (x: number, y: number, h: number) => projector.toScreen(projector.x + gapX(world, x - projector.x), projector.y + gapY(world, y - projector.y), h),
+        // What is across an edge of a wraparound arena is shown where the camera sees it: on its own side. (The fixed camera sees the arena as it is.)
+        toScreen: fixed ? projector.toScreen : (x: number, y: number, h: number) => projector.toScreen(projector.x + gapX(world, x - projector.x), projector.y + gapY(world, y - projector.y), h),
       }))
     },
 
@@ -1414,6 +1452,13 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
       stage.dispose()
     },
   }
+}
+
+/** One view across all of these: the first one's seat, over the rectangle they cover between them. */
+function spanOf(views: readonly View[]): View {
+  const x = Math.min(...views.map((view) => view.x))
+  const y = Math.min(...views.map((view) => view.y))
+  return { seat: views[0]!.seat, x, y, w: Math.max(...views.map((view) => view.x + view.w)) - x, h: Math.max(...views.map((view) => view.y + view.h)) - y }
 }
 
 /** How deep a pit is drawn, for anything that wants to show a car going down one. */

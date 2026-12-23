@@ -212,6 +212,31 @@ input[type="range"] { accent-color: var(--accent); }
 button.close { font-size: 26px; line-height: 1; padding: 2px 12px 6px; }
 button.close:hover { border-color: var(--accent); color: var(--accent); }
 
+/* -- the fixed camera: its row in the rules window, and the panel while it is placed -------- */
+
+.camera-row { margin: 4px 0 6px; align-items: center; }
+.camera-row .muted { flex: 1; min-width: 220px; }
+.camera-where { margin: 0 0 6px; }
+.camera-help {
+  position: absolute;
+  left: 14px;
+  top: 14px;
+  width: min(330px, calc(100% - 28px));
+  padding: 14px 16px;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--panel) 88%, transparent);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55);
+}
+.camera-help[hidden] { display: none; }
+.camera-help h2 { font-size: 18px; margin: 0 0 8px; }
+.camera-keys { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; font-size: 14px; }
+.camera-keys dt { color: var(--accent); font-weight: 700; white-space: nowrap; }
+.camera-keys dd { margin: 0; }
+.camera-help .muted { margin: 10px 0 0; min-height: 3.2em; }
+.camera-help .row { margin-top: 10px; gap: 6px; }
+.camera-help button { padding: 6px 10px; font-size: 13px; }
+
 /* -- the rules window's rulesets ----------------------------------------------------------- */
 
 .rulesets { border: 1px solid var(--accent); border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; background: color-mix(in srgb, var(--accent) 6%, transparent); }

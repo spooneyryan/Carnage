@@ -15,7 +15,7 @@ import { defineFormat, defineLibrary, defineSettings, createIndexedDbStorage, re
 import type { SpriteAsset } from '@ccllc/arcade/sprite'
 import type { SfxDefinition } from '@ccllc/arcade/sfx'
 import type { BurstDefinition } from '@ccllc/arcade/burst'
-import { BUILTIN_ARENAS, GENERATED_LAYOUTS, TRIAL_COURSES, defaultRules, generateArena, normalizeArena, normalizeRules, type ArenaDoc, type Mirror, type Rules } from './sim/index.js'
+import { BUILTIN_ARENAS, CAMERA_KEYS, GENERATED_LAYOUTS, TRIAL_COURSES, defaultRules, generateArena, normalizeArena, normalizeRules, type ArenaDoc, type Mirror, type Rules } from './sim/index.js'
 
 // -- arenas --------------------------------------------------------------------
 
@@ -106,9 +106,14 @@ export function readTestArena(): ArenaDoc | null {
 
 const BEST_KEY = 'carnage.trial-best.v1'
 
-/** What a best time is filed under: the course as painted and the rules it was driven by. */
+/**
+ * What a best time is filed under: the course as painted and the rules it
+ * was driven by. Where the fixed camera stands is not one of those: moving
+ * it leaves every time where it was.
+ */
 export function trialKey(arena: ArenaDoc, rules: Rules): string {
-  const text = JSON.stringify([arena.cols, arena.rows, arena.ground, arena.spawns, arena.spots, rules])
+  const played = Object.fromEntries(Object.entries(rules).filter(([key]) => !CAMERA_KEYS.includes(key as keyof Rules)))
+  const text = JSON.stringify([arena.cols, arena.rows, arena.ground, arena.spawns, arena.spots, played])
   let hash = 0x811c9dc5
   for (let i = 0; i < text.length; i += 1) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193)
   return (hash >>> 0).toString(36)
