@@ -34,7 +34,8 @@ import {
   type Spot,
   type SpotKind,
 } from '../sim/index.js'
-import { arenaFormat, arenaLibrary, saveTestArena, type ArenaFile } from '../store.js'
+import { arenaFormat, arenaLibrary, preferences, saveTestArena, type ArenaFile } from '../store.js'
+import { normalizeSkin, setSkin } from '../render/skin.js'
 import { LIVERIES } from '../render/art.js'
 import { CHUNK_TILES, createGroundPainter, type GroundPainter } from '../render/terrain.js'
 import {
@@ -53,6 +54,10 @@ import {
   type Mirror,
 } from './paint.js'
 import './editor.css'
+
+// The editor wears the skin the game is set to, so "Look" shows the arena as it will be played.
+setSkin(normalizeSkin(preferences.get('skin')))
+document.body.dataset.skin = normalizeSkin(preferences.get('skin'))
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => {
   const el = document.getElementById(id)

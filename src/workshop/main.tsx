@@ -30,7 +30,12 @@ import { CAR_EXTENT, LIVERIES, PICKUP_LABELS, drawBuggy, drawCar, drawPickup } f
 import { DEFAULT_SOUNDS, SOUND_LABELS, defaultSound } from '../render/sounds.js'
 import { BURST_LABELS, BURST_SCALE, defaultBurst } from '../render/effects.js'
 import { PICKUP_KINDS, type PickupKind } from '../sim/index.js'
+import { neon, normalizeSkin, setSkin } from '../render/skin.js'
 import './workshop.css'
+
+// The workshop wears the skin the game is set to: the built-in art, sounds and bursts it shows are that skin's.
+setSkin(normalizeSkin(preferences.get('skin')))
+document.body.dataset.skin = normalizeSkin(preferences.get('skin'))
 
 const player = createSfxPlayer({ masterGain: 0.7 })
 player.setMasterGain(preferences.get('volume'))
@@ -304,7 +309,7 @@ function App() {
           return (
             <article className="ws-card" key={slot}>
               <h3>{SOUND_LABELS[slot]}</h3>
-              <p className="ws-meta">{custom ? 'Your own' : `Built-in · ${DEFAULT_SOUNDS[slot][0]}`}</p>
+              <p className="ws-meta">{custom ? 'Your own' : `Built-in · ${neon() ? 'Neon' : DEFAULT_SOUNDS[slot][0]}`}</p>
               <div className="ws-buttons">
                 <button type="button" onClick={() => void play(sound)}>▶ Play</button>
                 <button type="button" onClick={() => setEditing({ kind: 'sound', slot, sound: structuredClone(sound) })}>Edit</button>

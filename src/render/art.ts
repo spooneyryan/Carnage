@@ -2,17 +2,50 @@
 // look right at any zoom. Any of it can be replaced in the workshop with a
 // sprite of your own (drawn through `@ccllc/studio/render`, which carries no
 // React); what is here is what shows when nothing has been.
+//
+// This is the classic skin. With the neon skin on (skin.ts) each drawing here
+// hands over to its counterpart in art-neon.ts, and the side colours below
+// become the neon ones: the arrays are the same arrays, refilled, so
+// everything that reads them follows.
 
 import { drawSpriteAsset } from '@ccllc/studio/render'
 import type { SpriteAsset } from '@ccllc/arcade/sprite'
 import { modelOf, type Car, type GunStyle, type PickupKind } from '../sim/index.js'
+import {
+  NEON_LIVERIES,
+  NEON_LIVERY_DARK,
+  drawNeonBarrel,
+  drawNeonBody,
+  drawNeonCrate,
+  drawNeonFlag,
+  drawNeonGun,
+  drawNeonMine,
+  drawNeonNitro,
+  drawNeonPickupIcon,
+  drawNeonPickupPlate,
+  drawNeonRamp,
+  drawNeonReverse,
+  drawNeonShield,
+  drawNeonSpread,
+  drawNeonZipper,
+  neonLines,
+  neonUnderglow,
+} from './art-neon.js'
+import { neon, onSkin } from './skin.js'
 
 /**
  * A colour for each side: red and blue first (the two players, and the two
  * teams of a team mode), then one for each further car in a free-for-all.
  */
-export const LIVERIES = ['#e0453a', '#3a8ee0', '#45b24c', '#e8c23a', '#a35ee0', '#e8730f'] as const
-export const LIVERY_DARK = ['#8e221b', '#1d4f86', '#1f6526', '#8c7114', '#5a2a8c', '#8a400a'] as const
+const CLASSIC_LIVERIES = ['#e0453a', '#3a8ee0', '#45b24c', '#e8c23a', '#a35ee0', '#e8730f'] as const
+const CLASSIC_LIVERY_DARK = ['#8e221b', '#1d4f86', '#1f6526', '#8c7114', '#5a2a8c', '#8a400a'] as const
+/** The side colours of the skin that is on: refilled, in place, when the skin changes. */
+export const LIVERIES: string[] = [...(neon() ? NEON_LIVERIES : CLASSIC_LIVERIES)]
+export const LIVERY_DARK: string[] = [...(neon() ? NEON_LIVERY_DARK : CLASSIC_LIVERY_DARK)]
+onSkin((skin) => {
+  LIVERIES.splice(0, LIVERIES.length, ...(skin === 'neon' ? NEON_LIVERIES : CLASSIC_LIVERIES))
+  LIVERY_DARK.splice(0, LIVERY_DARK.length, ...(skin === 'neon' ? NEON_LIVERY_DARK : CLASSIC_LIVERY_DARK))
+})
 /** What each colour is called, for the results and the score line. */
 export const LIVERY_NAMES = ['Red', 'Blue', 'Green', 'Yellow', 'Purple', 'Orange'] as const
 
@@ -102,6 +135,10 @@ export function drawCar(ctx: CanvasRenderingContext2D, look: CarLook): void {
     ctx.ellipse(0, 0, half + 7, side + 7, 0, 0, Math.PI * 2)
     ctx.stroke()
   }
+  if (neon()) {
+    drawNeonCar(ctx, look, half, side)
+    return
+  }
   // Shadow.
   ctx.fillStyle = 'rgba(0,0,0,0.35)'
   roundRect(ctx, -half + 2, -side + 3, model.length + 2, model.width + 2, 9)
@@ -153,6 +190,21 @@ export function drawCar(ctx: CanvasRenderingContext2D, look: CarLook): void {
     ctx.ellipse(0, 0, half + 12, side + 14, 0, 0, Math.PI * 2)
     ctx.stroke()
   }
+}
+
+/** The rest of a car in the neon skin: its light on the deck, its plasma, its body, its emitters, its shield. */
+function drawNeonCar(ctx: CanvasRenderingContext2D, look: CarLook, half: number, side: number): void {
+  const model = modelOf(look.model ?? 0)
+  const colours = coloursOf(look.seat, look.paint)
+  neonUnderglow(ctx, half, side, neonLines(colours).main)
+  if (look.nitro) drawNeonNitro(ctx, -half)
+  const drawn = look.sprite ? drawSpriteAsset(ctx, look.sprite, CAR_EXTENT * (model.length / CAR_SPEC_LENGTH)) : false
+  if (!drawn) drawModel(ctx, look.model ?? 0, colours, look.steer, look.brake)
+  const mount = half - 24
+  if (look.mod === 'spread') drawNeonSpread(ctx, mount)
+  else drawNeonGun(ctx, model.gun, mount, look.time)
+  if (look.mod === 'reverse') drawNeonReverse(ctx, -half)
+  if (look.shield) drawNeonShield(ctx, half, side, look.time)
 }
 
 /** A gun on its mount, barrel forward from `x`. */
@@ -213,6 +265,7 @@ export function drawModel(ctx: CanvasRenderingContext2D, model: number, colours:
 const DRAWN_AT: Record<string, [number, number]> = { interceptor: [76, 36], tanker: [84, 40] }
 
 function drawBody(ctx: CanvasRenderingContext2D, id: string, colours: Colours, steer: number, brake: boolean): void {
+  if (neon()) return drawNeonBody(ctx, id, colours, steer, brake)
   if (id === 'hornet') drawHornet(ctx, colours, steer, brake)
   else if (id === 'brute') drawBrute(ctx, colours, steer, brake)
   else if (id === 'interceptor') drawInterceptor(ctx, colours, steer, brake)
@@ -246,6 +299,7 @@ function lights(ctx: CanvasRenderingContext2D, nose: number, tail: number, y: nu
 
 /** The built-in buggy, nose along +x: what a car with no art of its own looks like. */
 export function drawBuggy(ctx: CanvasRenderingContext2D, seat: number, steer = 0, brake = false): void {
+  if (neon()) return drawNeonBody(ctx, 'buggy', coloursOf(seat), steer, brake)
   buggyBody(ctx, coloursOf(seat), steer, brake)
 }
 
@@ -528,6 +582,11 @@ const GLOW: Record<PickupKind, string> = {
 
 /** A pickup's icon at the origin, about 40 across. */
 export function drawPickup(ctx: CanvasRenderingContext2D, kind: PickupKind, time: number, shrine: boolean, sprite?: SpriteAsset): void {
+  if (neon()) {
+    drawNeonPickupPlate(ctx, kind, time, shrine)
+    if (!(sprite && drawSpriteAsset(ctx, sprite, 28))) drawNeonPickupIcon(ctx, kind)
+    return
+  }
   const pulse = 0.5 + 0.5 * Math.sin(time * 5)
   const glow = shrine ? '#d77cff' : GLOW[kind]
   const g = ctx.createRadialGradient(0, 0, 4, 0, 0, 34)
@@ -551,6 +610,7 @@ export function drawPickup(ctx: CanvasRenderingContext2D, kind: PickupKind, time
 }
 
 export function drawPickupIcon(ctx: CanvasRenderingContext2D, kind: PickupKind): void {
+  if (neon()) return drawNeonPickupIcon(ctx, kind)
   ctx.lineCap = 'round'
   ctx.lineJoin = 'round'
   switch (kind) {
@@ -758,6 +818,7 @@ export function drawPickupIcon(ctx: CanvasRenderingContext2D, kind: PickupKind):
 
 /** A mine at the origin, about 22 across; armed ones blink in their owner's colour (or orange for the icon). */
 export function drawMine(ctx: CanvasRenderingContext2D, armed: boolean, time: number, owner = -1): void {
+  if (neon()) return drawNeonMine(ctx, armed, time, owner >= 0 ? LIVERIES[owner % LIVERIES.length]! : '#ff8d1f')
   ctx.fillStyle = '#2a2a2a'
   ctx.beginPath()
   ctx.arc(0, 0, 10, 0, Math.PI * 2)
@@ -786,6 +847,7 @@ export function drawMine(ctx: CanvasRenderingContext2D, armed: boolean, time: nu
  * a lit one has flames licking up out of the bung.
  */
 export function drawBarrel(ctx: CanvasRenderingContext2D, wear: number, lit: boolean, time: number): void {
+  if (neon()) return drawNeonBarrel(ctx, wear, lit, time)
   // Shadow, then the drum.
   ctx.fillStyle = 'rgba(0,0,0,0.35)'
   ctx.beginPath()
@@ -861,6 +923,7 @@ export function drawBarrel(ctx: CanvasRenderingContext2D, wear: number, lit: boo
 
 /** A wooden crate at the origin, 40 across, edged in its carrier's colour when towed. */
 export function drawCrate(ctx: CanvasRenderingContext2D, carrier: number): void {
+  if (neon()) return drawNeonCrate(ctx, carrier >= 0 ? LIVERIES[carrier % LIVERIES.length]! : null)
   ctx.fillStyle = 'rgba(0,0,0,0.35)'
   ctx.fillRect(-18, -15, 40, 40)
   ctx.fillStyle = '#a5743f'
@@ -883,6 +946,7 @@ export function drawCrate(ctx: CanvasRenderingContext2D, carrier: number): void 
 
 /** A flag on its pole, the pole's foot at the origin, the cloth waving with time. */
 export function drawFlag(ctx: CanvasRenderingContext2D, seat: number, time: number, scale = 1): void {
+  if (neon()) return drawNeonFlag(ctx, LIVERIES[seat % LIVERIES.length]!, time, scale)
   ctx.save()
   ctx.scale(scale, scale)
   ctx.fillStyle = 'rgba(0,0,0,0.35)'
@@ -937,7 +1001,7 @@ export function drawBase(ctx: CanvasRenderingContext2D, seat: number, radius: nu
 
 /** A control pad: grey or its holder's colour, with an arc for how far someone is through taking it. */
 export function drawPad(ctx: CanvasRenderingContext2D, owner: number, by: number, share: number, radius: number, time: number): void {
-  const colour = owner >= 0 ? LIVERIES[owner % LIVERIES.length]! : '#9c968c'
+  const colour = owner >= 0 ? LIVERIES[owner % LIVERIES.length]! : neon() ? '#7f8fb0' : '#9c968c'
   ctx.save()
   ctx.globalAlpha = owner >= 0 ? 0.35 : 0.22
   ctx.fillStyle = colour
@@ -976,6 +1040,7 @@ export function drawPad(ctx: CanvasRenderingContext2D, owner: number, by: number
 
 /** A zipper at the origin, throwing along +x: a dark pad with three chevrons that light in turn. */
 export function drawZipper(ctx: CanvasRenderingContext2D, time: number): void {
+  if (neon()) return drawNeonZipper(ctx, time)
   ctx.save()
   ctx.fillStyle = 'rgba(20, 17, 12, 0.85)'
   roundRect(ctx, -36, -32, 72, 64, 9)
@@ -1001,6 +1066,7 @@ export function drawZipper(ctx: CanvasRenderingContext2D, time: number): void {
 
 /** A ramp at the origin, seen from above, rising along +x to its lip: `length` by `width`. */
 export function drawRamp(ctx: CanvasRenderingContext2D, length: number, width: number): void {
+  if (neon()) return drawNeonRamp(ctx, length, width)
   const x0 = -length / 2
   const y0 = -width / 2
   ctx.save()

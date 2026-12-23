@@ -71,6 +71,11 @@ body[data-screen="menu"] #backdrop { display: block; }
 }
 
 .paper-screen { background: none; padding: 2vmin; overflow: hidden; }
+/* The neon skin's poster is this one seen as a negative: the cream paper is
+ * night blue, the red ink is cyan and the black is white. A canvas on it
+ * (the arena in its window) is turned back, so it shows as it is drawn. */
+body[data-skin="neon"] .paper-screen > * { filter: invert(1); }
+body[data-skin="neon"] .paper-screen canvas { filter: invert(1); }
 /* The full-screen button stays above the backdrop. */
 body[data-screen="title"] .corner,
 body[data-screen="menu"] .corner { z-index: 12; }

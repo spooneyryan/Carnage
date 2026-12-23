@@ -12,6 +12,10 @@
 // projector per view so those can be put where the 3D picture has things.
 //
 // Coordinates are the simulation's pixels: its x is x, its y is z, and y is up.
+//
+// The neon skin (skin.ts) is the same scene at night: a ground that is dark
+// with its lines alight, rock and concrete lit from inside, and everything
+// small repainted. `render` sees the skin change and dresses the scene again.
 
 import * as THREE from 'three'
 import { burstFrame } from '@ccllc/arcade/burst'
@@ -35,6 +39,9 @@ import {
 import { buildCar, setGun, type CarRig } from './cars.js'
 import { PIT_DEPTH, PIT_KIND, RAMP_RISE, buildHeights, buildWalls, heightOn, rampRise, wallsOrigin } from './ground.js'
 import { CHASE_DISTANCE, type Pose } from './rig.js'
+import { NEON, neon, skinId, skinVersion } from '../skin.js'
+import { NEON_LOOKS } from '../terrain-neon.js'
+import { TRAIL_LIFE } from '../effects.js'
 
 export type View3d = 'chase' | 'cockpit'
 
@@ -118,6 +125,7 @@ const LOOKS: Record<string, [string, string, string]> = {
 
 /** One kind of ground as a picture that repeats: the same specks the map from above has, without a seam. */
 function paintDetail(char: string, index: number): Uint8ClampedArray {
+  if (neon()) return paintNeonDetail(char, index)
   const canvas = document.createElement('canvas')
   canvas.width = DETAIL
   canvas.height = DETAIL
@@ -179,10 +187,98 @@ function paintDetail(char: string, index: number): Uint8ClampedArray {
   return ctx.getImageData(0, 0, DETAIL, DETAIL).data
 }
 
-let detailTexture: THREE.DataArrayTexture | null = null
-/** Every kind of ground, one layer each. Made once: every arena uses the same ten. */
+/**
+ * The same for the neon skin: the kind's dark base, what marks it out from
+ * the others in its own light, and a line along every tile's edge. The
+ * ground's shader lights these from inside, so the lines show at night.
+ */
+function paintNeonDetail(char: string, index: number): Uint8ClampedArray {
+  const canvas = document.createElement('canvas')
+  canvas.width = DETAIL
+  canvas.height = DETAIL
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })!
+  // Under rock and concrete it is deck, as in the classic skin it is dirt.
+  const look = NEON_LOOKS[char === '#' || char === 'c' ? 'd' : char] ?? NEON_LOOKS.d!
+  ctx.fillStyle = look.base
+  ctx.fillRect(0, 0, DETAIL, DETAIL)
+  const k = DETAIL / DETAIL_SPAN
+  const next = seededStream(4099 + index * 7919)
+  const line = (x0: number, y0: number, x1: number, y1: number, colour: string, wide: number, alpha: number): void => {
+    ctx.globalAlpha = alpha
+    ctx.strokeStyle = colour
+    ctx.lineWidth = wide * k
+    ctx.beginPath()
+    ctx.moveTo(x0 * k, y0 * k)
+    ctx.lineTo(x1 * k, y1 * k)
+    ctx.stroke()
+  }
+  const dot = (x: number, y: number, r: number, colour: string, alpha: number): void => {
+    ctx.globalAlpha = alpha
+    ctx.fillStyle = colour
+    ctx.fillRect((x - r) * k, (y - r) * k, r * 2 * k, r * 2 * k)
+  }
+  // Everything is kept inside the picture, or drawn along whole rows of it, so it repeats without a seam.
+  if (char === 'g') {
+    for (let n = 0; n < 520; n += 1) {
+      const x = 2 + next() * (DETAIL_SPAN - 4)
+      const y = 2 + next() * (DETAIL_SPAN - 10)
+      line(x, y, x, y + 4 + next() * 3, look.line, 1.3, 0.3 + next() * 0.35)
+    }
+  } else if (char === 't') {
+    for (let y = 4; y < DETAIL_SPAN; y += 8) line(0, y, DETAIL_SPAN, y, look.dim, 1, 0.6)
+  } else if (char === 's') {
+    for (let y = 5; y < DETAIL_SPAN; y += 10) for (let x = 5; x < DETAIL_SPAN; x += 10) dot(x, y, 0.9, look.line, 0.5)
+  } else if (char === 'i') {
+    for (let n = 0; n < 70; n += 1) {
+      const long = 8 + next() * 16
+      const x = 2 + next() * (DETAIL_SPAN - long - 4)
+      const y = long + 2 + next() * (DETAIL_SPAN - long - 4)
+      line(x, y, x + long, y - long, look.line, 1.2, 0.3 + next() * 0.3)
+    }
+  } else if (char === 'w') {
+    for (let y = 10; y < DETAIL_SPAN; y += 20) {
+      ctx.globalAlpha = 0.5
+      ctx.strokeStyle = look.line
+      ctx.lineWidth = 1.4 * k
+      ctx.beginPath()
+      for (let x = 0; x <= DETAIL_SPAN; x += 4) ctx.lineTo(x * k, (y + 4 * Math.sin((x / DETAIL_SPAN) * Math.PI * 8 + y)) * k)
+      ctx.stroke()
+    }
+  } else if (char === 'o') {
+    for (let n = 0; n < 26; n += 1) {
+      ctx.globalAlpha = 0.2
+      ctx.fillStyle = n % 3 === 0 ? NEON.cyan : look.line
+      ctx.beginPath()
+      ctx.ellipse((30 + next() * (DETAIL_SPAN - 60)) * k, (30 + next() * (DETAIL_SPAN - 60)) * k, 22 * k, 9 * k, next() * 3, 0, Math.PI * 2)
+      ctx.fill()
+    }
+  } else if (char !== 'p') {
+    // Deck: a few traces along the half-tile lines, each ending in a node.
+    for (let n = 0; n < 12; n += 1) {
+      const x = 20 + Math.floor(next() * 6) * 40
+      const y = 20 + Math.floor(next() * 7) * 40
+      const long = 40 + Math.floor(next() * 2) * 40
+      const flat = next() < 0.5
+      line(x, y, flat ? x + long : x, flat ? y : Math.min(DETAIL_SPAN - 20, y + long), look.line, 1.2, 0.35)
+      dot(x, y, 1.8, look.line, 0.7)
+    }
+  }
+  // The grid: a line on every tile's edge, which at this size is every 40 across and down.
+  if (char !== 'p') {
+    for (let v = 0; v <= DETAIL_SPAN; v += TILE) {
+      line(v, 0, v, DETAIL_SPAN, look.dim, 2, 1)
+      line(0, v, DETAIL_SPAN, v, look.dim, 2, 1)
+    }
+  }
+  ctx.globalAlpha = 1
+  return ctx.getImageData(0, 0, DETAIL, DETAIL).data
+}
+
+const detailTextures = new Map<string, THREE.DataArrayTexture>()
+/** Every kind of ground, one layer each. Made once for each skin: every arena uses the same ten. */
 function groundDetail(anisotropy: number): THREE.DataArrayTexture {
-  if (detailTexture) return detailTexture
+  const made = detailTextures.get(skinId())
+  if (made) return made
   const data = new Uint8Array(DETAIL * DETAIL * 4 * GROUND.length)
   GROUND.forEach((kind, index) => data.set(paintDetail(kind.char, index), index * DETAIL * DETAIL * 4))
   const texture = new THREE.DataArrayTexture(data, DETAIL, DETAIL, GROUND.length)
@@ -196,7 +292,7 @@ function groundDetail(anisotropy: number): THREE.DataArrayTexture {
   texture.generateMipmaps = true
   texture.anisotropy = anisotropy
   texture.needsUpdate = true
-  detailTexture = texture
+  detailTextures.set(skinId(), texture)
   return texture
 }
 
@@ -218,7 +314,16 @@ function groundMaterial(world: ArenaWorld, anisotropy: number): { material: THRE
   kinds.magFilter = THREE.NearestFilter
   kinds.needsUpdate = true
   const material = new THREE.MeshLambertMaterial({ color: 0xffffff })
+  // The neon skin's ground is another program: where grounds meet it draws a line of light, and it glows.
+  const lit = neon()
+  const lines = new Float32Array(GROUND.length * 3)
+  GROUND.forEach((kind, index) => {
+    const colour = new THREE.Color(NEON_LOOKS[kind.char]?.line ?? NEON.cyan)
+    lines.set([colour.r, colour.g, colour.b], index * 3)
+  })
+  material.customProgramCacheKey = () => (lit ? 'carnage-ground-neon' : 'carnage-ground')
   material.onBeforeCompile = (shader) => {
+    shader.uniforms.uLine = { value: lines }
     shader.uniforms.uKinds = { value: kinds }
     shader.uniforms.uDetail = { value: groundDetail(anisotropy) }
     shader.uniforms.uGrid = { value: new THREE.Vector2(world.cols, world.rows) }
@@ -234,6 +339,7 @@ function groundMaterial(world: ArenaWorld, anisotropy: number): { material: THRE
         uniform highp sampler2DArray uDetail;
         uniform vec2 uGrid;
         uniform vec2 uWrap;
+        uniform vec3 uLine[${GROUND.length}];
         varying vec2 vGround;
         // x: which kind of ground a tile is. y: above a half where it is solid.
         vec2 kindAt(ivec2 cell) {
@@ -260,10 +366,27 @@ function groundMaterial(world: ArenaWorld, anisotropy: number): { material: THRE
           vec3 colBeyond = texture(uDetail, vec3(uv, beyond.x)).rgb;
           float wx = smoothstep(0.3, 0.5, abs(e.x));
           float wy = smoothstep(0.3, 0.5, abs(e.y));
+          ${lit ? `
+          // Neon: no blending and no shade. A line of light where this ground ends: its own colour
+          // against another ground, the wall's against a wall, red at the lip of a pit.
+          float lx = smoothstep(0.43, 0.5, abs(e.x));
+          float ly = smoothstep(0.43, 0.5, abs(e.y));
+          vec3 glow = col * 0.9;
+          vec3 own = uLine[int(here.x)];
+          if (beside.x == ${PIT_KIND.toFixed(1)}) glow += vec3(1.0, 0.03, 0.11) * lx;
+          else if (beside.y > 0.5) glow += uLine[int(beside.x)] * lx;
+          else if (beside.x != here.x) glow += own * lx * 0.7;
+          if (beyond.x == ${PIT_KIND.toFixed(1)}) glow += vec3(1.0, 0.03, 0.11) * ly;
+          else if (beyond.y > 0.5) glow += uLine[int(beyond.x)] * ly;
+          else if (beyond.x != here.x) glow += own * ly * 0.7;
+          diffuseColor.rgb = col;
+          totalEmissiveRadiance += glow;
+          ` : `
           float lit = 1.0;
           if (beside.y > 0.5 || beside.x == ${PIT_KIND.toFixed(1)}) lit *= 1.0 - 0.4 * wx; else col = mix(col, colBeside, wx * 0.5);
           if (beyond.y > 0.5 || beyond.x == ${PIT_KIND.toFixed(1)}) lit *= 1.0 - 0.4 * wy; else col = mix(col, colBeyond, wy * 0.5);
           diffuseColor.rgb = col * lit;
+          `}
         }`,
       )
   }
@@ -271,7 +394,18 @@ function groundMaterial(world: ArenaWorld, anisotropy: number): { material: THRE
 }
 
 /** The sky and the light for an arena, from the ground it is mostly made of. */
-function weather(world: ArenaWorld): { zenith: string; horizon: string; sun: string; sunPower: number; skyPower: number } {
+function weather(world: ArenaWorld): { zenith: string; horizon: string; ground?: string; sun: string; sunPower: number; skyPower: number } {
+  if (neon()) {
+    // Night, under a cold moon, with the glow of a city low on the sky: its colour is the arena's ground's.
+    const night = { zenith: '#02030a', ground: '#0a0c22', sun: '#a9b8ff', sunPower: 1.15, skyPower: 0.95 }
+    switch (world.doc.base) {
+      case 'i': return { ...night, horizon: '#0f4a66' }
+      case 's': return { ...night, horizon: '#66300f' }
+      case 't': return { ...night, horizon: '#12356a' }
+      case 'g': return { ...night, horizon: '#0f5a3a' }
+      default: return { ...night, horizon: '#3a1260' }
+    }
+  }
   switch (world.doc.base) {
     case 'i': return { zenith: '#5f8fc0', horizon: '#dcebf2', sun: '#fff8ee', sunPower: 2.5, skyPower: 1.7 }
     case 's': return { zenith: '#3f8fd6', horizon: '#f2d9a8', sun: '#fff1d0', sunPower: 3, skyPower: 1.4 }
@@ -385,6 +519,39 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
     rampLip: basic(0xf2c230),
   }
   const rampShape = rampGeometry()
+
+  /** Paint the small things for the skin that is on. The pools hold these same materials, so they are changed where they are. */
+  const dress = (): void => {
+    const lit = neon()
+    const glow = (material: THREE.MeshStandardMaterial, colour: number, power: number): void => {
+      material.emissive.set(lit ? colour : 0x000000)
+      material.emissiveIntensity = lit ? power : 1
+    }
+    paints.shell.color.set(lit ? 0xe8fbff : 0xffcf7a)
+    paints.missile.color.set(lit ? 0x0a0c16 : 0xe8ecef)
+    glow(paints.missile, 0x22d3ee, 0.6)
+    paints.flame.color.set(lit ? 0x22d3ee : 0xffb53c)
+    paints.mine.color.set(lit ? 0x10142a : 0x2a2a2a)
+    glow(paints.mine, 0x8b5cff, 0.35)
+    paints.dark.color.set(lit ? 0x0a0c16 : 0x1b1b1b)
+    paints.lampOn.color.set(lit ? 0xff2e5f : 0xff3a2a)
+    paints.lampOff.color.set(lit ? 0x2a0a18 : 0x3a1512)
+    paints.crate.color.set(lit ? 0x08101c : 0xa5743f)
+    glow(paints.crate, 0x22d3ee, 0.14)
+    paints.crateEdge.color.set(lit ? 0x22d3ee : 0x5e3c17)
+    glow(paints.crateEdge, 0x22d3ee, 1.1)
+    glow(paints.pole, 0xe8fbff, 0.9)
+    paints.barrelRib.color.set(lit ? 0xff5a1f : 0x7a1c12)
+    glow(paints.barrelRib, 0xff5a1f, 1.1)
+    paints.barrelBand.color.set(lit ? 0xffe93c : 0xf2c230)
+    glow(paints.barrelBand, 0xffe93c, 0.9)
+    paints.rope.color.set(lit ? 0x22d3ee : 0x2a1d10)
+    paints.ramp.color.set(lit ? 0x1a1f4a : 0xb9ab8c)
+    glow(paints.ramp, 0x8b5cff, 0.3)
+    paints.rampLip.color.set(lit ? 0xff3df0 : 0xf2c230)
+  }
+  dress()
+  let skinSeen = skinVersion()
 
   // Things a time trial gives one car each, hidden from the views of the others: see showFor.
   const laned: { thing: THREE.Object3D; lane: number }[] = []
@@ -552,6 +719,16 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
     return found
   }
 
+  /** The art has changed: every car is built again, and every pickup's card drawn again. */
+  function refreshArt(): void {
+    artVersion += 1
+    for (const material of iconCache.values()) {
+      material.map?.dispose()
+      material.dispose()
+    }
+    iconCache.clear()
+  }
+
   function buildArena(world: ArenaWorld): void {
     for (const thing of arenaOwned.splice(0)) thing.dispose()
     arena.clear()
@@ -569,6 +746,13 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
     arenaOwned.push(material, kinds, floor.geometry)
 
     const wallMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, map: gritTexture(THREE) })
+    if (neon()) {
+      // Lit from inside: rock and concrete show their own colours at night.
+      wallMaterial.customProgramCacheKey = () => 'carnage-walls-neon'
+      wallMaterial.onBeforeCompile = (shader) => {
+        shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance += diffuseColor.rgb * 0.7;')
+      }
+    }
     const walls = meshFromData(THREE, buildWalls(world), wallMaterial)
     walls.castShadow = true
     walls.receiveShadow = true
@@ -720,10 +904,17 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
       if (barrel.down > 0) return
       made.group.position.set(barrel.x, 0, barrel.y)
       const wear = 1 - Math.max(0, barrel.hp) / state.rules.barrelHp
-      made.body.color.set(0xc8321f).lerp(new THREE.Color(0x5a2018), wear * 0.7)
       const lit = barrel.fuse > 0
-      made.body.emissive.set(lit ? 0xff5a10 : 0x000000)
-      made.body.emissiveIntensity = lit ? 0.6 + 0.5 * Math.sin(t * 40) : 0
+      if (neon()) {
+        // A reactor cell: dark, glowing more the more it has been shot.
+        made.body.color.set(0x14080a)
+        made.body.emissive.set(lit ? 0xffb080 : 0xff5a1f)
+        made.body.emissiveIntensity = lit ? 0.9 + 0.6 * Math.sin(t * 40) : 0.18 + wear * 0.5
+      } else {
+        made.body.color.set(0xc8321f).lerp(new THREE.Color(0x5a2018), wear * 0.7)
+        made.body.emissive.set(lit ? 0xff5a10 : 0x000000)
+        made.body.emissiveIntensity = lit ? 0.6 + 0.5 * Math.sin(t * 40) : 0
+      }
       if (lit && frame.dt > 0 && Math.random() < frame.dt * 40) frame.effects.puff(barrel.x + (Math.random() - 0.5) * 14, barrel.y + (Math.random() - 0.5) * 14, 'fire', 0, 0, 7)
     })
     for (let i = state.barrels.length; i < barrels.length; i += 1) barrels[i]!.group.visible = false
@@ -759,7 +950,8 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
         continue
       }
       const made = bullets.next()
-      made.material = bullet.owner === 0 ? paints.tracerRed : paints.tracerBlue
+      // A tracer; in the neon skin, a bolt in its owner's colour.
+      made.material = neon() ? sidePaint(side(state, bullet.owner)) : bullet.owner === 0 ? paints.tracerRed : paints.tracerBlue
       made.position.set(x, 14, y)
       made.rotation.y = -Math.atan2(bullet.vy, bullet.vx)
       made.scale.set(22 * bullet.size, 2.6 * bullet.size, 2.6 * bullet.size)
@@ -951,16 +1143,42 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
     const { state, effects } = frame
     const world = state.world
     decals.begin()
-    for (const scorch of effects.scorches) twins(world, scorch.x, scorch.y, (ox, oy) => decals.blob(scorch.x + ox, scorch.y + oy, scorch.r, scorch.r, 0, '#0a0806', 0.6 * Math.max(0, 1 - scorch.age / 40), true))
-    for (const skid of effects.skids) twins(world, skid.x0, skid.y0, (ox, oy) => decals.stripe(skid.x0 + ox, skid.y0 + oy, skid.x1 + ox, skid.y1 + oy, 7, '#14100c', 0.34 * Math.max(0, 1 - skid.age / 25)))
+    const lit = neon()
+    for (const scorch of effects.scorches) {
+      const fade = Math.max(0, 1 - scorch.age / 40)
+      twins(world, scorch.x, scorch.y, (ox, oy) => {
+        // Burnt in; on the neon deck, with a dying violet glow round the black.
+        if (lit) decals.blob(scorch.x + ox, scorch.y + oy, scorch.r * 1.15, scorch.r * 1.15, 0, '#7a1f9a', 0.3 * fade, true)
+        decals.blob(scorch.x + ox, scorch.y + oy, scorch.r, scorch.r, 0, lit ? '#000000' : '#0a0806', (lit ? 0.75 : 0.6) * fade, true)
+      })
+    }
+    for (const skid of effects.skids) twins(world, skid.x0, skid.y0, (ox, oy) => decals.stripe(skid.x0 + ox, skid.y0 + oy, skid.x1 + ox, skid.y1 + oy, lit ? 4 : 7, lit ? NEON.cyan : '#14100c', (lit ? 0.2 : 0.34) * Math.max(0, 1 - skid.age / 25)))
+    // The ribbons of light behind the cars, in the neon skin: there are none in the other.
+    for (const trail of effects.trails) {
+      const fade = Math.max(0, 1 - trail.age / TRAIL_LIFE)
+      twins(world, trail.x0, trail.y0, (ox, oy) => {
+        decals.stripe(trail.x0 + ox, trail.y0 + oy, trail.x1 + ox, trail.y1 + oy, 12, trail.colour, 0.2 * fade)
+        decals.stripe(trail.x0 + ox, trail.y0 + oy, trail.x1 + ox, trail.y1 + oy, 4, trail.colour, 0.9 * fade)
+      })
+    }
     for (const slick of state.slicks) {
       const fade = Math.min(1, slick.life / 60)
       twins(world, slick.x, slick.y, (ox, oy) => {
-        decals.blob(slick.x + ox, slick.y + oy, 56, 44, (slick.x % 7) / 7, '#0d0c12', 0.88 * fade)
-        decals.blob(slick.x - 10 + ox, slick.y - 8 + oy, 24, 10, 0.4, '#8a6cff', 0.25 * fade)
+        if (lit) decals.blob(slick.x + ox, slick.y + oy, 60, 48, (slick.x % 7) / 7, NEON.magenta, 0.5 * fade)
+        decals.blob(slick.x + ox, slick.y + oy, 56, 44, (slick.x % 7) / 7, lit ? '#030306' : '#0d0c12', (lit ? 0.95 : 0.88) * fade)
+        decals.blob(slick.x - 10 + ox, slick.y - 8 + oy, 24, 10, 0.4, lit ? NEON.cyan : '#8a6cff', 0.25 * fade)
       })
     }
-    if (!frame.shadows) {
+    if (lit) {
+      // Each car's own light on the deck under it.
+      for (const car of state.cars) {
+        if (!car.alive) continue
+        const pose = frame.poseAt(car.seat)
+        const model = modelOf(car.model)
+        const colour = side(state, car.seat)
+        twins(world, pose.x, pose.y, (ox, oy) => decals.blob(pose.x + ox, pose.y + oy, model.length / 2 + 26, model.width / 2 + 26, pose.heading, colour, 0.42, true))
+      }
+    } else if (!frame.shadows) {
       // No real shadows: a dark patch under each car and barrel instead.
       for (const car of state.cars) {
         if (!car.alive) continue
@@ -1134,17 +1352,18 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
       followOf(seat).reset()
     },
 
-    refreshArt() {
-      artVersion += 1
-      for (const material of iconCache.values()) {
-        material.map?.dispose()
-        material.dispose()
-      }
-      iconCache.clear()
-    },
+    refreshArt,
 
     render(frame) {
       const { state, views, dt } = frame
+      if (skinSeen !== skinVersion()) {
+        // Another skin: paint the small things, and build the arena, the cars, the icons and the gates again.
+        skinSeen = skinVersion()
+        dress()
+        builtFor = null
+        gatesFor = null
+        refreshArt()
+      }
       if (builtFor !== state.world) buildArena(state.world)
       syncCars(frame)
       syncThings(frame)
@@ -1172,7 +1391,7 @@ export function createScene3d(canvas: HTMLCanvasElement): Scene3d {
           if (!own) return
           for (const part of own.rig.cabin) part.visible = true
           own.rig.shield.visible = (state.cars[seat]?.shield ?? 0) > 0
-          own.rig.ring.visible = Boolean(state.cars[seat]?.paint && PAINTS[state.cars[seat]!.paint]?.colours)
+          own.rig.ring.visible = neon() || Boolean(state.cars[seat]?.paint && PAINTS[state.cars[seat]!.paint]?.colours)
         },
       })
       const world = state.world

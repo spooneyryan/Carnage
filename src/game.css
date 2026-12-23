@@ -129,7 +129,7 @@ button, .tool {
   padding: 9px 16px;
   border: 1px solid var(--edge);
   border-radius: 8px;
-  background: #2a2019;
+  background: var(--control);
   color: var(--ink);
   cursor: pointer;
   text-decoration: none;
@@ -149,7 +149,7 @@ button.big { width: 100%; padding: 14px; font-size: 18px; font-weight: 700; }
   padding: 8px 10px;
   border: 1px solid var(--edge);
   border-radius: 8px;
-  background: #1a130e;
+  background: var(--well);
   color: var(--ink);
   text-transform: none;
   letter-spacing: 0;
@@ -195,7 +195,7 @@ input[type="range"] { accent-color: var(--accent); }
 
 .tabs { display: flex; gap: 6px; margin-bottom: 14px; border-bottom: 1px solid var(--edge); }
 .tabs [role="tab"] { border-radius: 8px 8px 0 0; border-bottom: none; background: transparent; }
-.tabs [aria-selected="true"] { background: #2a2019; color: var(--accent); }
+.tabs [aria-selected="true"] { background: var(--control); color: var(--accent); }
 .tab { max-height: 58vh; overflow: auto; padding-right: 6px; }
 
 .rule-group { border: 1px solid var(--edge); border-radius: 8px; margin: 0 0 12px; padding: 8px 12px; }
@@ -218,7 +218,7 @@ button.close:hover { border-color: var(--accent); color: var(--accent); }
 .rulesets > p { margin: 0 0 4px; }
 .ruleset-row { margin-top: 8px; align-items: center; }
 .ruleset-row .rule-name { min-width: 170px; }
-.ruleset-row input, .ruleset-row select { flex: 1; min-width: 160px; font: inherit; font-size: 16px; padding: 8px 10px; border: 1px solid var(--edge); border-radius: 8px; background: #1a130e; color: var(--ink); }
+.ruleset-row input, .ruleset-row select { flex: 1; min-width: 160px; font: inherit; font-size: 16px; padding: 8px 10px; border: 1px solid var(--edge); border-radius: 8px; background: var(--well); color: var(--ink); }
 .ruleset-status { min-height: 1.4em; margin: 8px 0 0; color: var(--accent); }
 button.danger { border-color: var(--danger); color: var(--danger); }
 button:disabled { opacity: 0.45; cursor: default; }

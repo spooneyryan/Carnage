@@ -3,11 +3,14 @@
 // nothing back.
 
 import { mountHud, normalizeHud, type HudDefinition } from '@ccllc/arcade/hud'
-import { PICKUP_LABELS } from './render/art.js'
+import { LIVERIES, PICKUP_LABELS } from './render/art.js'
+import { neon } from './render/skin.js'
 import { LOW_FUEL, TPS, GUN_STYLES, carriedFlag, maxHp, modeInfo, modelOf, objectiveFor, sameSide, scoreOf, sideCount, sideScore, teamOf, trialClock, trialProgress, trialTicks, type Car, type State } from './sim/index.js'
 
 function carnageHud(seat: number): HudDefinition {
-  const accent = seat === 0 ? '#ff6a5a' : '#5aa8ff'
+  // The neon skin's HUD is its own side colours on the night; mounted afresh when the skin changes.
+  const lit = neon()
+  const accent = lit ? LIVERIES[seat % 2]! : seat === 0 ? '#ff6a5a' : '#5aa8ff'
   return normalizeHud({
     name: 'Carnage',
     fields: [
@@ -24,9 +27,9 @@ function carnageHud(seat: number): HudDefinition {
       font: '"Bahnschrift", "Arial Narrow", system-ui, sans-serif',
       labelFont: '"Bahnschrift", "Arial Narrow", system-ui, sans-serif',
       accent,
-      color: '#f4f1ea',
-      labelColor: '#c9c2b4',
-      panel: '#120e0b',
+      color: lit ? '#e8f6ff' : '#f4f1ea',
+      labelColor: lit ? '#8fa3c7' : '#c9c2b4',
+      panel: lit ? '#05060c' : '#120e0b',
       panelAlpha: 0.6,
       panelBorder: accent,
       borderWidth: 1,
@@ -34,7 +37,7 @@ function carnageHud(seat: number): HudDefinition {
       uppercase: true,
       barWidth: 170,
       barHeight: 12,
-      low: '#ff3b2f',
+      low: lit ? '#ff2e5f' : '#ff3b2f',
     },
   })
 }

@@ -12,6 +12,9 @@
   --red: #ff6a5a;
   --blue: #5aa8ff;
   --danger: #ff3b2f;
+  /* A button's face, and a text box's. */
+  --control: #2a2019;
+  --well: #1a130e;
   --radius: 10px;
   --font: "Bahnschrift", "Arial Narrow", system-ui, sans-serif;
   color-scheme: dark;
@@ -30,4 +33,34 @@
   --game-status-warning: var(--accent);
   --game-radius-control: 6px;
   --game-radius-panel: var(--radius);
+}
+
+/* The neon skin (render/skin.ts; `data-skin` is set on the body by each
+ * page): the same tokens, relit. The ones that are made from others are
+ * said again, since they were worked out on :root. */
+body[data-skin="neon"] {
+  --ink: #e8f6ff;
+  --muted: #8fa3c7;
+  --ground: #05060c;
+  --panel: rgba(8, 10, 22, 0.94);
+  --edge: #2b3470;
+  --accent: #22d3ee;
+  --accent-ink: #031018;
+  --red: #ff2e5f;
+  --blue: #1fc4ff;
+  --danger: #ff2e5f;
+  --control: #121838;
+  --well: #070914;
+
+  --game-ink: var(--ink);
+  --game-text-primary: var(--ink);
+  --game-text-muted: var(--muted);
+  --game-panel: #0b0e1e;
+  --game-surface-panel: #0b0e1e;
+  --game-surface-canvas: #05060c;
+  --game-line: var(--edge);
+  --game-border-default: var(--edge);
+  --game-action-primary: var(--accent);
+  --game-status-warning: var(--accent);
+  color: var(--ink);
 }

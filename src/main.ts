@@ -21,6 +21,7 @@ import { createViewHud, type ViewHud } from './hud.js'
 import { LIVERY_NAMES, PICKUP_LABELS, drawPickupIcon } from './render/art.js'
 import { VIEW_MODES, VIEW_NAMES, createRenderer, normalizeView, type View, type ViewMode } from './render/renderer.js'
 import type { Scene3d } from './render/three/scene.js'
+import { NEON, neon, normalizeSkin, setSkin, skinId } from './render/skin.js'
 import { createSession, type OnlineSession } from './net/session.js'
 import {
   GAME_MODES,
@@ -588,6 +589,20 @@ display.subscribe(() => {
   layoutViews()
   sizeScene()
 })
+
+/**
+ * The skin the page wears (render/skin.ts): the preference, taken up here
+ * at the start and looked at every frame, so Settings has only to set it.
+ * The art, the ground, the sounds and the 3D scene each see the change for
+ * themselves; what is done here is the page's own colours and the HUDs.
+ */
+function syncSkin(): void {
+  const wanted = normalizeSkin(preferences.get('skin'))
+  if (skinId() === wanted && document.body.dataset.skin === wanted) return
+  setSkin(wanted)
+  document.body.dataset.skin = wanted
+  if (huds.length > 0) mountHuds(huds.length)
+}
 
 function mountHuds(count: number): void {
   for (const hud of huds) hud.destroy()
@@ -1203,7 +1218,8 @@ createLoop({
       state = current
       blend = session.alpha
     }
-    display.clear('#120e0b')
+    syncSkin()
+    display.clear(neon() ? NEON.night : '#120e0b')
     pollViewButton()
     // The 3D canvas shows only while a 3D view is being drawn on it.
     const view: ViewMode = mode !== 'attract' && scene3d && !overviewHeld ? chosenView() : 'top'

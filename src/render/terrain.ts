@@ -10,6 +10,8 @@
 
 import { createChunkedLayer } from '@ccllc/arcade/render'
 import { GROUND, TILE, type ArenaWorld } from '../sim/index.js'
+import { neon } from './skin.js'
+import { createNeonPasses, neonTileColour } from './terrain-neon.js'
 
 export const CHUNK_TILES = 12
 const CHUNK = CHUNK_TILES * TILE
@@ -48,7 +50,7 @@ const lookOf = (code: number): Look => LOOKS[GROUND[code]?.char ?? 'd'] ?? LOOKS
 
 /** The flat colour of a tile, for the minimap and for a chunk not painted yet. */
 export function tileColour(code: number): string {
-  return lookOf(code).base
+  return neon() ? neonTileColour(code) : lookOf(code).base
 }
 
 export interface Terrain {
@@ -67,6 +69,8 @@ export type GroundPainter = (ctx: CanvasRenderingContext2D, x: number, y: number
  * The ground painter on its own, for a picture of the arena that is not the
  * game's camera: the editor's preview. It reads `world.cells` as it paints,
  * so a caller that changes cells in place repaints what changed and no more.
+ * It paints in the skin that is on when it is made (skin.ts): after a change
+ * of skin, make another.
  */
 export function createGroundPainter(world: Pick<ArenaWorld, 'cols' | 'rows' | 'cells'> & { wrap?: boolean; wrapsX?: boolean; wrapsY?: boolean }): GroundPainter {
 
@@ -208,12 +212,11 @@ export function createGroundPainter(world: Pick<ArenaWorld, 'cols' | 'rows' | 'c
         for (let col = c0 - 1; col <= c0 + n; col += 1) paint(ctx, col, row, col * TILE, row * TILE)
       }
     }
-    each(paintGround)
-    each(blendEdges)
-    each(paintShadow)
-    each(paintSolid)
+    for (const pass of passes) each(pass)
   }
 
+  // The neon skin has the same four passes, of its own (terrain-neon.ts).
+  const passes = neon() ? createNeonPasses(codeAt, hash) : [paintGround, blendEdges, paintShadow, paintSolid]
   return paintChunk
 }
 

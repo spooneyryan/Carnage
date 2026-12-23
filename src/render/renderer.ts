@@ -30,10 +30,13 @@ const GRIND_SLACK = 4
 const GRIND_MIN = 40
 const GRIND_FULL = 520
 const GRIND_SPARKS = ['#ffd27a', '#ffb23c', '#fff3c4', '#ff8a3c']
+/** The same in the neon skin: cold sparks, with a magenta one among them. */
+const NEON_GRIND_SPARKS = ['#9ff3ff', '#22d3ee', '#e8fbff', '#ff3df0']
 import { createEffects, type Effects } from './effects.js'
 import { createEngineSound } from './engine.js'
 import { createGrindSound } from './grind.js'
 import { createSounds, type Sounds } from './sounds.js'
+import { NEON, neon, skinVersion } from './skin.js'
 import { createTerrain, type Terrain } from './terrain.js'
 import type { Projector, Scene3d } from './three/scene.js'
 
@@ -122,6 +125,10 @@ export function createRenderer(): Renderer {
   const effects = createEffects()
   let terrain: Terrain | null = null
   let terrainOf: unknown = null
+  /** The skin the ground was painted in and the sounds were chosen for (skin.ts). */
+  let skinSeen = skinVersion()
+  /** Where each car's tail was last frame, for the ribbon of light it leaves in the neon skin. */
+  const tails = new Map<number, { x: number; y: number }>()
   const prev: Pose[] = []
   const cur: Pose[] = []
   /** One camera per seat a view follows: GameBase's view camera, zoom set from the preference. */
@@ -253,12 +260,32 @@ export function createRenderer(): Renderer {
         }
         if (dt > 0 && Math.random() < dt * (30 + 90 * strength)) {
           const count = 2 + Math.floor(Math.random() * (1 + 6 * strength))
-          effects.spray(px, py, count, -ny, nx, GRIND_SPARKS[Math.floor(Math.random() * GRIND_SPARKS.length)])
+          const hues = neon() ? NEON_GRIND_SPARKS : GRIND_SPARKS
+          effects.spray(px, py, count, -ny, nx, hues[Math.floor(Math.random() * hues.length)])
           if (strength > 0.5 && Math.random() < 0.4) effects.sparks(px, py, 3, '#ffffff')
         }
       }
     }
     return { level, slide }
+  }
+
+  /** The neon skin's light trails: each car that is moving leaves a ribbon of its side's colour behind it. */
+  function trackTrails(state: State): void {
+    if (!neon()) {
+      tails.clear()
+      return
+    }
+    for (const car of state.cars) {
+      const rig = car.rig
+      const back = tuneOf(state, car).reach + 12
+      const tail = { x: rig.x - Math.cos(rig.heading) * back, y: rig.y - Math.sin(rig.heading) * back }
+      const last = tails.get(car.seat)
+      const moving = car.alive && Math.hypot(rig.vx, rig.vy) > 90
+      // A respawn, or the far edge of a wraparound arena, is not a line across the arena.
+      if (last && moving && Math.abs(last.x - tail.x) < 60 && Math.abs(last.y - tail.y) < 60) effects.trail(last.x, last.y, tail.x, tail.y, paint(state, car.seat))
+      if (car.alive) tails.set(car.seat, tail)
+      else tails.delete(car.seat)
+    }
   }
 
   function trackWheels(state: State): void {
@@ -302,6 +329,7 @@ export function createRenderer(): Renderer {
       }
       engine.hush()
       grind.hush()
+      tails.clear()
       pulses.length = 0
       cameras.clear()
       placed.clear()
@@ -506,6 +534,16 @@ export function createRenderer(): Renderer {
     },
 
     draw(ctx, state, alpha, views, dt, options) {
+      if (skinSeen !== skinVersion()) {
+        // Another skin: the ground is painted again, and every sound and burst nobody redesigned is the new skin's.
+        skinSeen = skinVersion()
+        terrain = createTerrain(state.world)
+        terrainOf = state.world
+        effectsSound.reskin()
+        effects.reskin()
+        effects.clear()
+        tails.clear()
+      }
       time += dt
       shakeOn = options.shake
       sounds.setVolume(options.volume)
@@ -513,6 +551,7 @@ export function createRenderer(): Renderer {
       engine.update(state, (car) => (views.some((view) => view.seat === car.seat) ? 1 : loudness(views, state, car.rig.x, car.rig.y)), dt > 0 ? options.volume * options.engine : 0)
       effects.advance(dt)
       trackWheels(state)
+      if (dt > 0) trackTrails(state)
       // Two cars rubbing along each other: a grind and a spray of sparks.
       const rub = grinding(state, views, dt)
       grind.update(dt > 0 ? rub.level * options.volume : 0, rub.slide)
@@ -525,7 +564,8 @@ export function createRenderer(): Renderer {
         const share = car.hp / maxHp(state, car)
         if (share < 0.45 && Math.random() < dt * (share < 0.2 ? 40 : 14)) effects.puff(rig.x + c * 14, rig.y + s * 14, 'smoke', 0, 0, 7)
         if (share < 0.2 && Math.random() < dt * 25) effects.puff(rig.x + c * 14, rig.y + s * 14, 'fire', 0, 0, 5)
-        if (car.throttle > 0 && Math.random() < dt * 10) effects.puff(rig.x - c * 36, rig.y - s * 36, 'smoke', -c * 40, -s * 40, 4)
+        // (No exhaust in the neon skin: these cars leave light behind them, not smoke.)
+        if (car.throttle > 0 && !neon() && Math.random() < dt * 10) effects.puff(rig.x - c * 36, rig.y - s * 36, 'smoke', -c * 40, -s * 40, 4)
         // Alight: flames all over it. Stalled: blue sparks off the engine.
         if (car.burning > 0 && Math.random() < dt * 45) effects.puff(rig.x + (Math.random() - 0.5) * 50, rig.y + (Math.random() - 0.5) * 40, 'fire', 0, -30, 6 + Math.random() * 5)
         if (car.stalled > 0 && Math.random() < dt * 20) effects.sparks(rig.x + c * 14, rig.y + s * 14, 2, '#7ad8ff')
@@ -617,7 +657,7 @@ export function createRenderer(): Renderer {
         ctx.beginPath()
         ctx.rect(view.x, view.y, view.w, view.h)
         ctx.clip()
-        ctx.fillStyle = '#2a2420'
+        ctx.fillStyle = neon() ? NEON.night : '#2a2420'
         ctx.fillRect(view.x, view.y, view.w, view.h)
         ctx.translate(view.x, view.y)
         camera.apply(ctx)
@@ -662,6 +702,7 @@ export function createRenderer(): Renderer {
       }
 
       function drawWorld(ctx: CanvasRenderingContext2D, state: State, alpha: number, t: number, x0: number, y0: number, x1: number, y1: number, seat: number): void {
+        const lit = neon()
         const visible = (x: number, y: number, pad: number) => x > x0 - pad && x < x1 + pad && y > y0 - pad && y < y1 + pad
         // A trial's crates and tokens are one car's each: this view shows its own.
         const ours = (lane: number) => lane < 0 || lane === seat
@@ -705,12 +746,19 @@ export function createRenderer(): Renderer {
           if (!visible(slick.x, slick.y, 80)) continue
           const fade = Math.min(1, slick.life / 60)
           ctx.globalAlpha = 0.85 * fade
-          ctx.fillStyle = '#0d0c12'
+          ctx.fillStyle = lit ? '#030306' : '#0d0c12'
           ctx.beginPath()
           ctx.ellipse(slick.x, slick.y, 56, 44, (slick.x % 7) / 7, 0, Math.PI * 2)
           ctx.fill()
+          if (lit) {
+            // Black ice: its edge shows in magenta, and a cyan sheen lies across it.
+            ctx.globalAlpha = 0.7 * fade
+            ctx.strokeStyle = NEON.magenta
+            ctx.lineWidth = 2
+            ctx.stroke()
+          }
           ctx.globalAlpha = 0.25 * fade
-          ctx.fillStyle = '#8a6cff'
+          ctx.fillStyle = lit ? NEON.cyan : '#8a6cff'
           ctx.beginPath()
           ctx.ellipse(slick.x - 10, slick.y - 8, 24, 10, 0.4, 0, Math.PI * 2)
           ctx.fill()
@@ -762,19 +810,33 @@ export function createRenderer(): Renderer {
           ctx.beginPath()
           ctx.arc(pulse.x, pulse.y, pulse.r * Math.min(1, share * 1.4), 0, Math.PI * 2)
           ctx.stroke()
+          if (lit) {
+            // A second ring a beat behind the first, in violet.
+            ctx.strokeStyle = `rgba(139, 92, 255, ${(1 - share) * 0.7})`
+            ctx.lineWidth = 3 * (1 - share) + 1
+            ctx.beginPath()
+            ctx.arc(pulse.x, pulse.y, pulse.r * Math.min(1, share * 1.4) * 0.82, 0, Math.PI * 2)
+            ctx.stroke()
+          }
         }
         for (const bomb of state.bombs) {
           if (!visible(bomb.x, bomb.y, 40)) continue
-          ctx.fillStyle = '#1b1b1b'
+          ctx.fillStyle = lit ? NEON.hull : '#1b1b1b'
           ctx.beginPath()
           ctx.arc(bomb.x, bomb.y, 13, 0, Math.PI * 2)
           ctx.fill()
           ctx.strokeStyle = paint(state, bomb.owner)
+          if (lit) {
+            ctx.globalAlpha = 0.25
+            ctx.lineWidth = 9
+            ctx.stroke()
+            ctx.globalAlpha = 1
+          }
           ctx.lineWidth = 3
           ctx.stroke()
           const blink = bomb.fuse < 60 ? 10 : 3
           if (Math.sin(t * blink * Math.PI) > 0) {
-            ctx.fillStyle = '#ff3a2a'
+            ctx.fillStyle = lit ? NEON.white : '#ff3a2a'
             ctx.beginPath()
             ctx.arc(bomb.x, bomb.y, 4, 0, Math.PI * 2)
             ctx.fill()
@@ -799,15 +861,23 @@ export function createRenderer(): Renderer {
           ax = crate.x + gapX(state.world, ax - crate.x)
           ay = crate.y + gapY(state.world, ay - crate.y)
           if (!visible(ax, ay, 120)) continue
-          ctx.strokeStyle = '#2a1d10'
-          ctx.lineWidth = 4
+          // A rope; in the neon skin a tether of light, its dashes running toward the car.
+          ctx.strokeStyle = lit ? paint(state, crate.carrier) : '#2a1d10'
+          ctx.globalAlpha = lit ? 0.22 : 1
+          ctx.lineWidth = lit ? 7 : 4
           ctx.beginPath()
           ctx.moveTo(ax, ay)
           ctx.lineTo(crate.x, crate.y)
           ctx.stroke()
+          ctx.globalAlpha = 1
           ctx.strokeStyle = paint(state, crate.carrier)
           ctx.lineWidth = 2
+          if (lit) {
+            ctx.setLineDash([8, 5])
+            ctx.lineDashOffset = t * 40
+          }
           ctx.stroke()
+          ctx.setLineDash([])
         }
         for (const crate of state.crates) {
           if (!ours(crate.lane) || !visible(crate.x, crate.y, 40)) continue
@@ -886,6 +956,37 @@ export function createRenderer(): Renderer {
           const by = bullet.y - bullet.vy * (1 - alpha) / 60
           if (!visible(bx, by, 40)) continue
           const speed = Math.hypot(bullet.vx, bullet.vy) || 1
+          if (lit) {
+            // A bolt of light in its owner's colour, white at the core; a cannon's is a ball of plasma on a longer tail.
+            const colour = paint(state, bullet.owner)
+            const heavy = bullet.size > 1.5
+            const long = heavy ? 34 : 26 * bullet.size
+            const tx = bx - (bullet.vx / speed) * long
+            const ty = by - (bullet.vy / speed) * long
+            ctx.strokeStyle = colour
+            for (const [wide, a] of [[heavy ? 16 : 9, 0.18], [heavy ? 8 : 4.5, 0.9]] as const) {
+              ctx.globalAlpha = a
+              ctx.lineWidth = wide * Math.min(1.4, bullet.size)
+              ctx.beginPath()
+              ctx.moveTo(bx, by)
+              ctx.lineTo(tx, ty)
+              ctx.stroke()
+            }
+            ctx.globalAlpha = 1
+            ctx.strokeStyle = NEON.white
+            ctx.lineWidth = heavy ? 3 : 1.6
+            ctx.beginPath()
+            ctx.moveTo(bx, by)
+            ctx.lineTo(bx - (bullet.vx / speed) * long * 0.5, by - (bullet.vy / speed) * long * 0.5)
+            ctx.stroke()
+            if (heavy) {
+              ctx.fillStyle = NEON.white
+              ctx.beginPath()
+              ctx.arc(bx, by, 2.6 * bullet.size, 0, Math.PI * 2)
+              ctx.fill()
+            }
+            continue
+          }
           if (bullet.size > 1.5) {
             // A cannon shell: a dark slug in a hot glow, with a short smoky tail.
             ctx.strokeStyle = 'rgba(255,170,80,0.45)'
@@ -916,6 +1017,39 @@ export function createRenderer(): Renderer {
           ctx.save()
           ctx.translate(missile.x, missile.y)
           ctx.rotate(missile.heading)
+          if (lit) {
+            // A dark dart edged in its owner's colour, on a tail of cyan plasma.
+            const colour = paint(state, missile.owner)
+            ctx.fillStyle = NEON.cyan
+            ctx.globalAlpha = 0.85
+            ctx.beginPath()
+            ctx.moveTo(-12, -3)
+            ctx.lineTo(-26 - Math.random() * 8, 0)
+            ctx.lineTo(-12, 3)
+            ctx.fill()
+            ctx.globalAlpha = 1
+            ctx.beginPath()
+            ctx.moveTo(18, 0)
+            ctx.lineTo(8, -4.5)
+            ctx.lineTo(-12, -4.5)
+            ctx.lineTo(-16, -8)
+            ctx.lineTo(-12, 0)
+            ctx.lineTo(-16, 8)
+            ctx.lineTo(-12, 4.5)
+            ctx.lineTo(8, 4.5)
+            ctx.closePath()
+            ctx.fillStyle = NEON.hull
+            ctx.fill()
+            ctx.strokeStyle = colour
+            ctx.globalAlpha = 0.3
+            ctx.lineWidth = 6
+            ctx.stroke()
+            ctx.globalAlpha = 1
+            ctx.lineWidth = 2
+            ctx.stroke()
+            ctx.restore()
+            continue
+          }
           ctx.fillStyle = '#e8ecef'
           ctx.fillRect(-12, -4, 22, 8)
           ctx.fillStyle = paint(state, missile.owner)

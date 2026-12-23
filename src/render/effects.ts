@@ -16,6 +16,7 @@ import {
   type BurstRuntime,
 } from '@ccllc/arcade/burst'
 import { BURST_SLOTS, type BurstSlot, type Workshop } from '../store.js'
+import { neon } from './skin.js'
 
 /** A top-down explosion: the side-view presets without their gravity. */
 function flat(name: string, overrides: Record<string, unknown> = {}): BurstDefinition {
@@ -30,8 +31,35 @@ export const BURST_LABELS: Record<BurstSlot, string> = {
   spark: 'Bullet hit',
 }
 
-/** The default for each slot, and how much bigger than design size it is drawn. */
+/** What each kind of layer is coloured in the neon skin, from and to. */
+const NEON_LAYERS: Record<string, [string, string]> = {
+  flash: ['#ffffff', '#9ff3ff'],
+  ring: ['#22d3ee', '#ff3df0'],
+  spark: ['#e8fbff', '#ff3df0'],
+  smoke: ['#3a1d5c', '#0a0614'],
+  shard: ['#22d3ee', '#8b5cff'],
+}
+
+/** The neon skin's burst for a slot: the classic one's motion, in neon's light. */
+function neonBurst(slot: BurstSlot): BurstDefinition {
+  const base = classicBurst(slot)
+  return normalizeBurst({
+    ...base,
+    palette: ['#ffffff', '#9ff3ff', '#22d3ee', '#8b5cff', '#ff3df0', '#3a1d5c', '#0a0614'],
+    layers: base.layers.map((layer) => {
+      // A bullet's hit is a small cold spark; the big blasts run from white through cyan to magenta.
+      const [from, to] = slot === 'spark' && layer.kind === 'spark' ? ['#ffffff', '#22d3ee'] : (NEON_LAYERS[layer.kind] ?? NEON_LAYERS.spark!)
+      return { ...layer, colorFrom: from, colorTo: to }
+    }),
+  })
+}
+
+/** The default for each slot in the skin that is on, and how much bigger than design size it is drawn. */
 export function defaultBurst(slot: BurstSlot): BurstDefinition {
+  return neon() ? neonBurst(slot) : classicBurst(slot)
+}
+
+function classicBurst(slot: BurstSlot): BurstDefinition {
   switch (slot) {
     case 'small': return flat('Blast', { name: 'Missile hit' })
     case 'big': return flat('Blast', { name: 'Bomb' })
@@ -69,6 +97,18 @@ export interface Skid {
   age: number
 }
 
+/** A stretch of the ribbon of light a car leaves behind it, in the neon skin. */
+export interface Trail {
+  x0: number
+  y0: number
+  x1: number
+  y1: number
+  colour: string
+  age: number
+}
+/** Seconds a stretch of trail lasts. */
+export const TRAIL_LIFE = 0.9
+
 export interface Scorch {
   x: number
   y: number
@@ -87,6 +127,7 @@ export interface Float {
 const MAX_PARTICLES = 900
 const MAX_SKIDS = 2400
 const MAX_SCORCH = 60
+const MAX_TRAILS = 1600
 
 export interface Effects {
   burst(slot: BurstSlot, x: number, y: number, extra?: number): void
@@ -95,17 +136,22 @@ export interface Effects {
   /** Sparks thrown one way, (dx, dy) a unit direction, or the other way as often: the spray off two cars grinding. */
   spray(x: number, y: number, count: number, dx: number, dy: number, colour?: string): void
   skid(x0: number, y0: number, x1: number, y1: number): void
+  /** One more stretch of a car's ribbon of light. */
+  trail(x0: number, y0: number, x1: number, y1: number, colour: string): void
   scorch(x: number, y: number, r: number): void
   float(x: number, y: number, text: string, colour: string): void
   advance(dt: number): void
   drawUnder(ctx: CanvasRenderingContext2D): void
   drawOver(ctx: CanvasRenderingContext2D): void
   use(workshop: Workshop): void
+  /** The skin has changed: every burst nobody has redesigned takes the new skin's. */
+  reskin(): void
   clear(): void
   /** What there is to draw, as it stands, for a renderer that is not the canvas one (the 3D view). */
   readonly live: readonly Live[]
   readonly particles: readonly Particle[]
   readonly skids: readonly Skid[]
+  readonly trails: readonly Trail[]
   readonly scorches: readonly Scorch[]
   readonly floats: readonly Float[]
 }
@@ -116,13 +162,19 @@ export function createEffects(): Effects {
   const live: Live[] = []
   const particles: Particle[] = []
   const skids: Skid[] = []
+  const trails: Trail[] = []
   const scorches: Scorch[] = []
   const floats: Float[] = []
+  let own: Workshop['bursts'] | null = null
+  const fill = (): void => {
+    for (const slot of BURST_SLOTS) designs.set(slot, own?.[slot] ? normalizeBurst(own[slot]) : defaultBurst(slot))
+  }
 
   return {
     live,
     particles,
     skids,
+    trails,
     scorches,
     floats,
     burst(slot, x, y, extra = 1) {
@@ -136,10 +188,14 @@ export function createEffects(): Effects {
       particles.push({
         x, y, vx: vx + (Math.random() - 0.5) * 30, vy: vy + (Math.random() - 0.5) * 30,
         life: max, max, size, grow: kind === 'smoke' ? 22 : -8,
-        colour: kind === 'smoke' ? '#3a3a40' : kind === 'fire' ? '#ff8a2a' : '#ffe9a0', kind,
+        colour: neon()
+          // A violet haze for smoke; plasma for fire, mostly magenta with a white-blue lick.
+          ? kind === 'smoke' ? '#33295e' : kind === 'fire' ? (Math.random() < 0.25 ? '#9ff3ff' : '#ff3df0') : '#9ff3ff'
+          : kind === 'smoke' ? '#3a3a40' : kind === 'fire' ? '#ff8a2a' : '#ffe9a0',
+        kind,
       })
     },
-    sparks(x, y, count, colour = '#ffe9a0') {
+    sparks(x, y, count, colour = neon() ? '#9ff3ff' : '#ffe9a0') {
       for (let i = 0; i < count; i += 1) {
         if (particles.length >= MAX_PARTICLES) particles.shift()
         const a = Math.random() * Math.PI * 2
@@ -160,6 +216,10 @@ export function createEffects(): Effects {
     skid(x0, y0, x1, y1) {
       if (skids.length >= MAX_SKIDS) skids.shift()
       skids.push({ x0, y0, x1, y1, age: 0 })
+    },
+    trail(x0, y0, x1, y1, colour) {
+      if (trails.length >= MAX_TRAILS) trails.shift()
+      trails.push({ x0, y0, x1, y1, colour, age: 0 })
     },
     scorch(x, y, r) {
       if (scorches.length >= MAX_SCORCH) scorches.shift()
@@ -186,6 +246,8 @@ export function createEffects(): Effects {
       particles.length = kept
       for (const s of skids) s.age += dt
       while (skids.length > 0 && skids[0]!.age > 25) skids.shift()
+      for (const t of trails) t.age += dt
+      while (trails.length > 0 && trails[0]!.age > TRAIL_LIFE) trails.shift()
       for (const s of scorches) s.age += dt
       while (scorches.length > 0 && scorches[0]!.age > 40) scorches.shift()
       for (const f of floats) f.age += dt
@@ -195,22 +257,48 @@ export function createEffects(): Effects {
       for (const s of scorches) {
         const fade = Math.max(0, 1 - s.age / 40)
         const g = ctx.createRadialGradient(s.x, s.y, 0, s.x, s.y, s.r)
-        g.addColorStop(0, `rgba(10,8,6,${0.55 * fade})`)
-        g.addColorStop(1, 'rgba(10,8,6,0)')
+        if (neon()) {
+          // Burnt-in: black at the middle, a dying violet glow round it.
+          g.addColorStop(0, `rgba(0,0,0,${0.7 * fade})`)
+          g.addColorStop(0.55, `rgba(90,20,110,${0.3 * fade})`)
+          g.addColorStop(1, 'rgba(90,20,110,0)')
+        } else {
+          g.addColorStop(0, `rgba(10,8,6,${0.55 * fade})`)
+          g.addColorStop(1, 'rgba(10,8,6,0)')
+        }
         ctx.fillStyle = g
         ctx.beginPath()
         ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2)
         ctx.fill()
       }
       ctx.lineCap = 'round'
-      ctx.lineWidth = 7
+      // On the neon deck a skid is a faint line of cyan burnt into it, not a dark smear nobody would see.
+      const glowing = neon()
+      ctx.lineWidth = glowing ? 4 : 7
       for (const s of skids) {
-        ctx.strokeStyle = `rgba(20,16,12,${0.32 * Math.max(0, 1 - s.age / 25)})`
+        const fade = Math.max(0, 1 - s.age / 25)
+        ctx.strokeStyle = glowing ? `rgba(34,211,238,${0.2 * fade})` : `rgba(20,16,12,${0.32 * fade})`
         ctx.beginPath()
         ctx.moveTo(s.x0, s.y0)
         ctx.lineTo(s.x1, s.y1)
         ctx.stroke()
       }
+      // The ribbons of light behind the cars: a wide soft band and a bright core, fading from the far end.
+      // Square ends: round ones overlap where two stretches meet, and the ribbon comes out beaded.
+      ctx.lineCap = 'butt'
+      for (const pass of [0, 1]) {
+        ctx.lineWidth = pass === 0 ? 11 : 3.5
+        for (const t of trails) {
+          const fade = Math.max(0, 1 - t.age / TRAIL_LIFE)
+          ctx.globalAlpha = (pass === 0 ? 0.16 : 0.85) * fade
+          ctx.strokeStyle = t.colour
+          ctx.beginPath()
+          ctx.moveTo(t.x0, t.y0)
+          ctx.lineTo(t.x1, t.y1)
+          ctx.stroke()
+        }
+      }
+      ctx.globalAlpha = 1
     },
     drawOver(ctx) {
       for (const p of particles) {
@@ -240,12 +328,15 @@ export function createEffects(): Effects {
       ctx.globalAlpha = 1
     },
     use(workshop) {
-      for (const slot of BURST_SLOTS) designs.set(slot, workshop.bursts[slot] ? normalizeBurst(workshop.bursts[slot]) : defaultBurst(slot))
+      own = workshop.bursts
+      fill()
     },
+    reskin: fill,
     clear() {
       live.length = 0
       particles.length = 0
       skids.length = 0
+      trails.length = 0
       scorches.length = 0
       floats.length = 0
     },

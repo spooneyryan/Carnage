@@ -3,6 +3,7 @@
 // own (ui/rules.ts).
 
 import { VIEW_MODES, VIEW_NAMES, normalizeView } from '../render/renderer.js'
+import { SKINS, normalizeSkin } from '../render/skin.js'
 import { cleanName } from '../sim/index.js'
 import { ACTIONS, ACTION_LABELS, DEFAULT_BINDINGS, loadBindings, preferences, saveBindings, type Bindings, type KeySet } from '../store.js'
 import { keyName } from '../controls.js'
@@ -128,7 +129,15 @@ export function buildDisplayTab(host: HTMLElement): void {
   viewSelect.value = normalizeView(preferences.get('view'))
   viewSelect.addEventListener('change', () => preferences.set('view', viewSelect.value))
   view.append(el('span', { class: 'rule-name' }, 'View (V in a match)'), viewSelect)
+  // The skin: the whole look and sound of the game. The game takes it up on its next frame.
+  const skin = el('label', { class: 'rule' })
+  const skinSelect = el('select', {})
+  for (const choice of SKINS) skinSelect.append(el('option', { value: choice.id }, choice.name))
+  skinSelect.value = normalizeSkin(preferences.get('skin'))
+  skinSelect.addEventListener('change', () => preferences.set('skin', skinSelect.value))
+  skin.append(el('span', { class: 'rule-name' }, 'Skin'), skinSelect)
   host.append(
+    skin,
     view,
     check('shadows', 'Shadows in the 3D views'),
     range('volume', 'Volume', 0, 1, 0.05, (v) => `${Math.round(v * 100)}%`),

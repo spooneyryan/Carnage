@@ -12,6 +12,7 @@
 
 import { TILE_TERRAIN_DEFAULTS, buildTileTerrain, type MeshData, type TileStand, type TileTerrain } from '@ccllc/arcade/view3d'
 import { GROUND, RAMP_LENGTH, RAMP_WIDTH, TILE, spotAim, type ArenaWorld } from '../../sim/index.js'
+import { neon, skinId, type SkinId } from '../skin.js'
 
 export type { MeshData }
 
@@ -71,12 +72,31 @@ function tiled(world: Grid): Grid {
  * none: it is built three times over (see `tiled`), and its mesh starts
  * one arena up and to the left of the arena itself: `wallsOrigin`.
  */
-const built = new WeakMap<Grid, TileTerrain>()
+const built: Record<SkinId, WeakMap<Grid, TileTerrain>> = { classic: new WeakMap(), neon: new WeakMap() }
+/**
+ * What the neon skin's rock and concrete are coloured (skin.ts): rock
+ * climbs from near-black to violet, concrete is a dark slab with a cyan
+ * stripe, and a pit's lip is the red its edge is drawn in from above. The
+ * scene lights them from inside, so these are what shows at night.
+ */
+const NEON_TERRAIN = {
+  moundFoot: '#0a0820',
+  moundLow: '#1c1556',
+  moundHigh: '#7a58ff',
+  block: '#0e2c3c',
+  blockFoot: '#050d14',
+  stripe: '#22d3ee',
+  pitLip: '#ff2e5f',
+  pitFloor: '#000000',
+}
 export function terrainOf(world: Grid): TileTerrain {
-  let found = built.get(world)
+  // The shape is the same in either skin; the colours are in the mesh, so each skin has its own.
+  const cache = built[skinId()]
+  let found = cache.get(world)
   if (!found) {
-    found = world.wrap ? buildTileTerrain(tiled(world), { tile: TILE, stand: STANDS, rimTiles: 0 }) : buildTileTerrain(world, { tile: TILE, stand: STANDS })
-    built.set(world, found)
+    const colours = neon() ? NEON_TERRAIN : {}
+    found = world.wrap ? buildTileTerrain(tiled(world), { tile: TILE, stand: STANDS, rimTiles: 0, colours }) : buildTileTerrain(world, { tile: TILE, stand: STANDS, colours })
+    cache.set(world, found)
   }
   return found
 }

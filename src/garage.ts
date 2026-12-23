@@ -13,6 +13,7 @@
 import { CAR_MODELS, GUN_STYLES, STAT_KEYS, STAT_LABELS, normalizeModel, normalizePaint } from './sim/index.js'
 import { LIVERIES, LIVERY_NAMES, PAINTS, coloursOf, drawCar } from './render/art.js'
 import { preferences } from './store.js'
+import { NEON, neon } from './render/skin.js'
 
 const KEYS = ['model', 'model2'] as const
 const PAINT_KEYS = ['paint', 'paint2'] as const
@@ -158,8 +159,8 @@ function paintCar(canvas: HTMLCanvasElement, model: number, seat: number, paint:
   ctx.setTransform(1, 0, 0, 1, 0, 0)
   ctx.clearRect(0, 0, canvas.width, canvas.height)
   const floor = ctx.createRadialGradient(canvas.width / 2, canvas.height / 2, 10, canvas.width / 2, canvas.height / 2, canvas.width / 2)
-  floor.addColorStop(0, '#4a3d31')
-  floor.addColorStop(1, '#241b14')
+  floor.addColorStop(0, neon() ? '#141a3a' : '#4a3d31')
+  floor.addColorStop(1, neon() ? NEON.night : '#241b14')
   ctx.fillStyle = floor
   ctx.fillRect(0, 0, canvas.width, canvas.height)
   ctx.translate(canvas.width / 2, canvas.height / 2)

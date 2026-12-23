@@ -9,8 +9,13 @@
 // The sim already stutters a car on fumes (its throttle drops to nothing on
 // the beats the engine misses), so following `car.throttle` makes the note
 // cough with it, and a dead engine is simply silent.
+//
+// In the neon skin (skin.ts) the same voice is an electric motor: a triangle
+// and a saw a shade apart, so they beat, pitched three times higher and
+// sharper through the filter, with a slow hum in place of the putter.
 
 import { tuneOf, type Car, type State } from '../sim/index.js'
+import { neon } from './skin.js'
 
 export interface EngineSound {
   /** Unlock audio; call from a user gesture, as the sfx player's resume is. */
@@ -32,6 +37,8 @@ interface Voice {
   gain: GainNode
   wobble: OscillatorNode
   wobbleDepth: GainNode
+  /** Whether it is set up as the neon skin's motor; null until it has been set up as either. */
+  lit: boolean | null
 }
 
 /** How loud the engine sits under the effects. */
@@ -89,7 +96,7 @@ export function createEngineSound(): EngineSound {
     low.start()
     high.start()
     wobble.start()
-    v = { low, high, filter, gain, wobble, wobbleDepth }
+    v = { low, high, filter, gain, wobble, wobbleDepth, lit: null }
     voices[seat] = v
     return v
   }
@@ -117,6 +124,25 @@ export function createEngineSound(): EngineSound {
         const speed = Math.hypot(car.rig.vx, car.rig.vy)
         const share = Math.min(1.3, speed / Math.max(1, top))
         const throttle = Math.max(0, Math.min(1, car.throttle))
+        const lit = neon()
+        if (v.lit !== lit) {
+          v.lit = lit
+          v.low.type = lit ? 'triangle' : 'sawtooth'
+          v.high.type = lit ? 'sawtooth' : 'square'
+          v.filter.Q.value = lit ? 9 : 4
+        }
+        if (lit) {
+          // A motor's whine: it climbs a long way with speed, and a heavy car's sits lower.
+          const pitch = (110 + 340 * share + 40 * throttle) * (0.55 + 0.45 * deep)
+          const loud = running ? (0.3 + 0.5 * throttle) * near(car) * 0.6 : 0
+          v.low.frequency.setTargetAtTime(pitch, now, GLIDE)
+          v.high.frequency.setTargetAtTime(pitch * 2.015, now, GLIDE)
+          v.filter.frequency.setTargetAtTime(700 + 1800 * share + 900 * throttle, now, GLIDE)
+          v.wobble.frequency.setTargetAtTime(7, now, GLIDE)
+          v.wobbleDepth.gain.setTargetAtTime(loud * 0.08, now, GLIDE)
+          v.gain.gain.setTargetAtTime(loud, now, throttle > 0 ? GLIDE : GLIDE * 2)
+          continue
+        }
         const pitch = (34 + 96 * share + 18 * throttle) * deep
         const loud = running ? (0.35 + 0.65 * throttle) * near(car) : 0
         v.low.frequency.setTargetAtTime(pitch, now, GLIDE)

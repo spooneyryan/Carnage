@@ -13,6 +13,8 @@ import type { SpriteAsset } from '@ccllc/arcade/sprite'
 import { drawSpriteAsset } from '@ccllc/studio/render'
 import { modelOf, type GunStyle } from '../../sim/index.js'
 import { CAR_EXTENT, type Colours } from '../art.js'
+import { neonLines } from '../art-neon.js'
+import { neon } from '../skin.js'
 
 export interface CarRig {
   group: THREE.Group
@@ -271,6 +273,7 @@ export function setGun(rig: CarRig, style: GunStyle, mod: string): void {
 
 const nitroGeometry = new THREE.ConeGeometry(7, 44, 10).rotateZ(Math.PI / 2)
 const nitroMaterial = new THREE.MeshBasicMaterial({ color: 0x8fd0ff, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false })
+const neonNitroMaterial = new THREE.MeshBasicMaterial({ color: 0xff3df0, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false })
 const shieldGeometry = new THREE.SphereGeometry(1, 20, 12)
 const ringGeometry = new THREE.RingGeometry(0.86, 1, 40).rotateX(-Math.PI / 2)
 
@@ -278,10 +281,29 @@ const ringGeometry = new THREE.RingGeometry(0.86, 1, 40).rotateX(-Math.PI / 2)
  * One car: `model` from CAR_MODELS in these colours, or `sprite` on a slab
  * where the workshop has drawn one. `side` is its side's colour, for the
  * ring a painted car wears on the ground.
+ *
+ * In the neon skin (skin.ts) the same body is a dark hull that lights
+ * itself: its trim glows in the car's colour, its plates in a second, and
+ * every car wears the ring, as the light it throws on the deck.
  */
 export function buildCar(model: number, colours: Colours, side: string, painted: boolean, sprite: SpriteAsset | null): CarRig {
   const spec = modelOf(model)
   const kit = createCarKit(THREE, colours)
+  const lit = neon()
+  const lines = neonLines(colours)
+  if (lit) {
+    kit.livery.color.set(0x0b0d18)
+    kit.livery.emissive.set(lines.main)
+    kit.livery.emissiveIntensity = 0.22
+    kit.livery.roughness = 0.3
+    kit.livery.metalness = 0.6
+    kit.dark.color.set(lines.main)
+    kit.dark.emissive.set(lines.main)
+    kit.dark.emissiveIntensity = 1.2
+    kit.plate.color.set(0x0b0d18)
+    kit.plate.emissive.set(lines.second)
+    kit.plate.emissiveIntensity = 0.8
+  }
   const built = (sprite && spriteBody(kit, sprite, spec.length, spec.width)) || (BODIES[spec.id] ?? BODIES.buggy!)(kit)
   // Each body is put together at a size of its own; fit it to the model's.
   const sx = built.drawn ? spec.length / built.drawn[0] : 1
@@ -294,7 +316,7 @@ export function buildCar(model: number, colours: Colours, side: string, painted:
   mount.position.set(built.mount[0] * sx, built.mount[1], 0)
   group.add(mount)
 
-  const nitro = new THREE.Mesh(nitroGeometry, nitroMaterial)
+  const nitro = new THREE.Mesh(nitroGeometry, lit ? neonNitroMaterial : nitroMaterial)
   nitro.position.set(-spec.length / 2 - 20, 9, 0)
   nitro.visible = false
   group.add(nitro)
@@ -306,11 +328,11 @@ export function buildCar(model: number, colours: Colours, side: string, painted:
   shield.visible = false
   group.add(shield)
 
-  const ringMaterial = new THREE.MeshBasicMaterial({ color: side, transparent: true, opacity: 0.9, depthWrite: false })
+  const ringMaterial = new THREE.MeshBasicMaterial({ color: lit ? lines.main : side, transparent: true, opacity: 0.9, depthWrite: false })
   const ring = new THREE.Mesh(ringGeometry, ringMaterial)
   ring.scale.set(spec.length / 2 + 12, 1, spec.width / 2 + 12)
   ring.position.y = 0.8
-  ring.visible = painted
+  ring.visible = painted || lit
   group.add(ring)
   kit.owned.push(shieldMaterial, ringMaterial)
 

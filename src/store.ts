@@ -166,6 +166,8 @@ export interface Preferences extends Record<string, unknown> {
   shadows: boolean
   /** The rules a match here is played by: 'current', 'default', or 'saved:' and a ruleset's name. */
   ruleset: string
+  /** The look and sound the game wears: 'classic' or 'neon' (render/skin.ts, SkinId). */
+  skin: string
 }
 
 export const preferences = defineSettings<Preferences>({
@@ -194,6 +196,7 @@ export const preferences = defineSettings<Preferences>({
     view: { type: 'string', default: 'top', maxLength: 10 },
     shadows: { type: 'boolean', default: true },
     ruleset: { type: 'string', default: 'current', maxLength: 60 },
+    skin: { type: 'string', default: 'classic', maxLength: 12 },
   },
 })
 
