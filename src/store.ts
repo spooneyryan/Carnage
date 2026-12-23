@@ -7,13 +7,15 @@
 //   workshop     car art, sounds and explosions: pictures can be large, so
 //                they live in IndexedDB (`createIndexedDbStorage`)
 //   preferences  `defineSettings`: what this player likes, never sent
-//   rules, keys  plain JSON beside them, read through the normalizers
+//   rules, keys  plain JSON beside them, read through the normalizers:
+//                the rules window's own (Current), the named rulesets,
+//                and the key bindings
 
 import { defineFormat, defineLibrary, defineSettings, createIndexedDbStorage, resolveStorage } from '@ccllc/arcade/core'
 import type { SpriteAsset } from '@ccllc/arcade/sprite'
 import type { SfxDefinition } from '@ccllc/arcade/sfx'
 import type { BurstDefinition } from '@ccllc/arcade/burst'
-import { BUILTIN_ARENAS, GENERATED_LAYOUTS, TRIAL_COURSES, generateArena, normalizeArena, normalizeRules, type ArenaDoc, type Mirror, type Rules } from './sim/index.js'
+import { BUILTIN_ARENAS, GENERATED_LAYOUTS, TRIAL_COURSES, defaultRules, generateArena, normalizeArena, normalizeRules, type ArenaDoc, type Mirror, type Rules } from './sim/index.js'
 
 // -- arenas --------------------------------------------------------------------
 
@@ -162,6 +164,8 @@ export interface Preferences extends Record<string, unknown> {
   view: string
   /** Real shadows in the 3D views. */
   shadows: boolean
+  /** The rules a match here is played by: 'current', 'default', or 'saved:' and a ruleset's name. */
+  ruleset: string
 }
 
 export const preferences = defineSettings<Preferences>({
@@ -189,6 +193,7 @@ export const preferences = defineSettings<Preferences>({
     paint2: { type: 'number', default: 0, min: 0, max: 8, step: 1 },
     view: { type: 'string', default: 'top', maxLength: 10 },
     shadows: { type: 'boolean', default: true },
+    ruleset: { type: 'string', default: 'current', maxLength: 60 },
   },
 })
 
@@ -211,8 +216,77 @@ function writeJson(key: string, value: unknown): void {
   }
 }
 
+/** The rules window's own rules: Current, on the menu's ruleset picker. */
 export const loadRules = (): Rules => normalizeRules(readJson('carnage.rules.v1'))
 export const saveRules = (rules: Rules): void => writeJson('carnage.rules.v1', normalizeRules(rules))
+
+// -- rulesets ---------------------------------------------------------------------
+//
+// Rules saved under a name, to pick on the menu. Besides them the picker has
+// two that are not saved here: Default (the game's own, `defaultRules`) and
+// Current (whatever the rules window holds now, `loadRules`).
+
+export interface Ruleset {
+  name: string
+  rules: Rules
+}
+
+export const RULESET_NAME_LENGTH = 30
+const MAX_RULESETS = 60
+export const CURRENT_RULES = 'current'
+export const DEFAULT_RULES = 'default'
+/** The picker's value for a saved ruleset. */
+export const savedChoice = (name: string): string => `saved:${name}`
+
+/** A name as a ruleset is kept under: trimmed, single-spaced, at most RULESET_NAME_LENGTH. */
+export function cleanRulesetName(name: string): string {
+  return name.replace(/\s+/g, ' ').trim().slice(0, RULESET_NAME_LENGTH).trim()
+}
+
+const sameName = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase()
+/** Default and Current are the picker's own: a saved ruleset cannot take either name. */
+export const reservedRulesetName = (name: string): boolean => sameName(name, 'Default') || sameName(name, 'Current')
+
+/** The saved rulesets, by name, each rule clamped; a broken entry or a second of one name is dropped. */
+export function loadRulesets(): Ruleset[] {
+  const raw = readJson('carnage.rulesets.v1')
+  const out: Ruleset[] = []
+  if (!Array.isArray(raw)) return out
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue
+    const name = cleanRulesetName(String((entry as { name?: unknown }).name ?? ''))
+    if (!name || reservedRulesetName(name) || out.some((set) => sameName(set.name, name))) continue
+    out.push({ name, rules: normalizeRules((entry as { rules?: unknown }).rules) })
+    if (out.length >= MAX_RULESETS) break
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name))
+}
+
+/** Save `rules` under `name`, over a ruleset of that name if there is one. Returns the name it went under, or '' for none. */
+export function saveRuleset(name: string, rules: Rules): string {
+  const clean = cleanRulesetName(name)
+  if (!clean || reservedRulesetName(clean)) return ''
+  const sets = loadRulesets().filter((set) => !sameName(set.name, clean))
+  if (sets.length >= MAX_RULESETS) return ''
+  sets.push({ name: clean, rules: normalizeRules(rules) })
+  writeJson('carnage.rulesets.v1', sets)
+  return clean
+}
+
+export function deleteRuleset(name: string): void {
+  writeJson('carnage.rulesets.v1', loadRulesets().filter((set) => !sameName(set.name, name)))
+}
+
+/** The rules a picker value stands for. A saved ruleset that is gone reads as Current. */
+export function rulesFor(choice: string): Rules {
+  if (choice === DEFAULT_RULES) return defaultRules()
+  if (choice.startsWith('saved:')) {
+    const name = choice.slice('saved:'.length)
+    const set = loadRulesets().find((entry) => sameName(entry.name, name))
+    if (set) return set.rules
+  }
+  return loadRules()
+}
 
 // -- key bindings ----------------------------------------------------------------
 

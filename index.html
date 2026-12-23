@@ -70,6 +70,12 @@
               <button type="button" class="picker-arrow next" data-step="1" aria-label="Next mode"></button>
               <select id="mode-select" class="sr-only" tabindex="-1" aria-label="Mode"></select>
             </div>
+            <div class="picker" data-pad-group data-for="ruleset-select">
+              <button type="button" class="picker-arrow prev" data-step="-1" aria-label="Previous ruleset"></button>
+              <span class="picker-label"><span class="picker-text" id="ruleset-label" aria-live="polite"></span></span>
+              <button type="button" class="picker-arrow next" data-step="1" aria-label="Next ruleset"></button>
+              <select id="ruleset-select" class="sr-only" tabindex="-1" aria-label="Rules"></select>
+            </div>
             <div class="picker" data-pad-group data-for="cars-select">
               <button type="button" class="picker-arrow prev" data-step="-1" aria-label="Fewer cars"></button>
               <span class="picker-label"><span class="picker-text" id="cars-label" aria-live="polite"></span></span>
@@ -81,6 +87,7 @@
           <footer class="menu-links">
             <a class="link" href="./editor/">Arena editor</a><span class="slash" aria-hidden="true">/</span>
             <a class="link" href="./workshop/">Workshop</a><span class="slash" aria-hidden="true">/</span>
+            <button type="button" class="link" data-go="rules">Rules</button><span class="slash" aria-hidden="true">/</span>
             <button type="button" class="link" data-go="settings">Settings</button><span class="slash" aria-hidden="true">/</span>
             <button type="button" class="link" data-go="help">How to play</button>
           </footer>
@@ -124,13 +131,20 @@
         <div class="panel wide">
           <h2>Settings</h2>
           <nav class="tabs" role="tablist">
-            <button type="button" role="tab" data-tab="rules" aria-selected="true">Rules</button>
-            <button type="button" role="tab" data-tab="controls">Controls</button>
+            <button type="button" role="tab" data-tab="controls" aria-selected="true">Controls</button>
             <button type="button" role="tab" data-tab="display">Display &amp; sound</button>
           </nav>
-          <div id="tab-rules" class="tab"></div>
-          <div id="tab-controls" class="tab" hidden></div>
+          <div id="tab-controls" class="tab"></div>
           <div id="tab-display" class="tab" hidden></div>
+          <div class="row"><button type="button" data-go="menu" class="primary">Done</button></div>
+        </div>
+      </section>
+
+      <section id="rules" class="screen" hidden>
+        <div class="panel wide">
+          <h2>Rules</h2>
+          <div id="rules-sets" class="rulesets"></div>
+          <div id="rules-body"></div>
           <div class="row"><button type="button" data-go="menu" class="primary">Done</button></div>
         </div>
       </section>
@@ -149,6 +163,7 @@
           <p>A <strong>time trial</strong> is a short course against the clock: through the numbered gates in order, home with the crates, over the tokens, whatever the course asks. Every car has the course to itself and the others are ghosts. Set the cars to Just you to run it alone. <strong>R</strong> starts again at once, and your best time on each course is kept.</p>
           <p>Past the built-in arenas the arena picker has two <strong>generated</strong> ones, made by the dice. The mirrored one is the same arena from both starts, turned half round the middle, so neither side is the better one; the free-form one promises nothing. The picker under it chooses which of a thousand layouts: the number brings the same arena back, here or on anybody's machine.</p>
           <p><strong>Wraparound</strong>, the switch in the corner of the arena's picture on the menu, takes down the wall round the arena: drive off one edge and you come on at the opposite one, and so do bullets, missiles and whatever you are towing. Click it again for side to side only, or top to bottom only. The nearest way to something may be across an edge, and the arrows point that way.</p>
+          <p><strong>Rules</strong>, on the menu between Workshop and Settings, holds every number the game plays by. Save them under a name and pick them on the menu, under the mode: <strong>Current</strong> is whatever the Rules window holds, <strong>Default</strong> the game's own.</p>
           <div id="help-pickups" class="legend"></div>
           <h3>Keys</h3>
           <div id="help-keys"></div>
@@ -170,8 +185,11 @@
         </div>
       </section>
 
-      <section id="results" class="screen dim" hidden>
-        <div class="panel">
+      <section id="results" class="screen" hidden>
+        <div class="results-rays" aria-hidden="true"></div>
+        <div class="results-flash" aria-hidden="true"></div>
+        <div class="panel results-panel" id="results-panel">
+          <p class="results-kicker" id="results-kicker">Match over</p>
           <h2 id="results-title">Winner</h2>
           <p id="results-score" class="score"></p>
           <p id="results-note" class="muted"></p>
@@ -180,6 +198,7 @@
             <button type="button" id="results-menu">Menu</button>
           </div>
         </div>
+        <canvas id="results-confetti" class="results-confetti" aria-hidden="true"></canvas>
       </section>
 
       <div id="toast" class="toast" role="status" hidden></div>

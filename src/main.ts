@@ -44,13 +44,18 @@ import {
   cleanName,
   drainEvents,
   normalizeSetup,
+  restore,
+  snapshot,
   step,
   type Input,
   type MatchSetup,
+  type Rules,
   type State,
 } from './sim/index.js'
-import { ACTIONS, ACTION_LABELS, GENERATED_ARENAS, arenaChoices, chosenLayout, isGenerated, loadBindings, loadRules, loadWorkshop, preferences, readTestArena, saveRules, saveTrialBest, trialBest, trialKey, type KeySet, type Workshop } from './store.js'
-import { buildControlsTab, buildDisplayTab, buildRulesTab } from './ui/settings.js'
+import { ACTIONS, ACTION_LABELS, CURRENT_RULES, DEFAULT_RULES, GENERATED_ARENAS, arenaChoices, chosenLayout, isGenerated, loadBindings, loadRulesets, loadWorkshop, preferences, readTestArena, rulesFor, saveRules, saveTrialBest, savedChoice, trialBest, trialKey, type KeySet, type Workshop } from './store.js'
+import { buildControlsTab, buildDisplayTab } from './ui/settings.js'
+import { buildRulesWindow } from './ui/rules.js'
+import { celebrate } from './ui/celebrate.js'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => {
   const found = document.getElementById(id)
@@ -135,6 +140,19 @@ let views: View[] = []
 let paused = false
 let muted = false
 let overAt = -1
+/**
+ * The end of a match is not a freeze: the match plays on behind the
+ * results, a copy of it with every car in the computer's hands and nothing
+ * left to win (`afterglow`), first in slow motion. `ended` is the match as it
+ * finished, which the results and the HUDs read.
+ */
+let afterglow: State | null = null
+let ended: State | null = null
+let glowBots: Bot[] = []
+/** Updates since the afterglow began, and how far it is through its next tick. */
+let glowAge = 0
+let glowPart = 0
+let stopConfetti: () => void = () => {}
 let session: OnlineSession | null = null
 /** The workshop as saved: the host sends its car 1 with an online match. */
 let workshop: Workshop | null = null
@@ -144,7 +162,7 @@ const testArena = new URLSearchParams(location.search).has('test') ? readTestAre
 
 // -- screens ----------------------------------------------------------------------
 
-const screens = ['title', 'menu', 'lobby', 'garage', 'settings', 'help', 'pause', 'results'] as const
+const screens = ['title', 'menu', 'lobby', 'garage', 'rules', 'settings', 'help', 'pause', 'results'] as const
 type Screen = (typeof screens)[number]
 
 function show(screen: Screen | null): void {
@@ -227,6 +245,50 @@ layoutSelect.addEventListener('change', () => {
   startAttract()
 })
 
+// -- the ruleset ------------------------------------------------------------------
+//
+// Which rules a match here is played by: Current (what the rules window
+// holds), Default (the game's own) or one saved under a name.
+
+const rulesetSelect = $<HTMLSelectElement>('ruleset-select')
+function fillRulesets(): void {
+  const keep = preferences.get('ruleset')
+  rulesetSelect.replaceChildren()
+  const add = (value: string, text: string) => {
+    const option = document.createElement('option')
+    option.value = value
+    option.textContent = text
+    rulesetSelect.append(option)
+  }
+  add(CURRENT_RULES, 'Rules: Current')
+  add(DEFAULT_RULES, 'Rules: Default')
+  for (const set of loadRulesets()) add(savedChoice(set.name), `Rules: ${set.name}`)
+  // A saved ruleset since deleted falls back to Current.
+  const found = [...rulesetSelect.options].find((option) => option.value.toLowerCase() === keep.toLowerCase())
+  rulesetSelect.value = found ? found.value : CURRENT_RULES
+  if (rulesetSelect.value !== keep) preferences.set('ruleset', rulesetSelect.value)
+  relabel(rulesetSelect, false)
+}
+/** The rules the next match here is played by. */
+const matchRules = (): Rules => rulesFor(rulesetSelect.value || CURRENT_RULES)
+/** Put the picker on `value`, sliding the label if it moved. */
+function chooseRuleset(value: string): void {
+  if (rulesetSelect.value === value) return
+  rulesetSelect.value = value
+  preferences.set('ruleset', value)
+  relabel(rulesetSelect, true)
+}
+fillRulesets()
+rulesetSelect.addEventListener('change', () => {
+  preferences.set('ruleset', rulesetSelect.value)
+  relabel(rulesetSelect, true)
+  showWrap()
+  showModeSummary()
+  startAttract()
+})
+/** The rules window changed something since it was opened: the match behind the menu starts again on the way back. */
+let rulesTouched = false
+
 // -- the mode ---------------------------------------------------------------------
 
 const modeSelect = $<HTMLSelectElement>('mode-select')
@@ -248,7 +310,7 @@ const showModeSummary = () => {
   if (chosen === 'trial') {
     // The best there has been on this course, by these rules.
     const choice = arenaChoices('trial').find((c) => c.key === arenaSelect.value)
-    const best = choice ? trialBest(trialKey(choice.load(), loadRules())) : -1
+    const best = choice ? trialBest(trialKey(choice.load(), matchRules())) : -1
     const who = solo ? ' Just you and the clock.' : n > 2 ? ` ${n} cars, each with the course to itself.` : ''
     $('mode-summary').textContent = `${modeInfo(chosen).summary}${who}${best >= 0 ? ` Your best here: ${trialClock(best)}.` : ''}`
     return
@@ -257,7 +319,7 @@ const showModeSummary = () => {
   const made = GENERATED_ARENAS.find((entry) => entry.key === arenaSelect.value)
   // With more than two cars, say who is with whom.
   const sides = n <= 2 ? '' : teamPlay(chosen) ? ` ${n} cars in two teams: ${Math.ceil(n / 2)} red, ${Math.floor(n / 2)} blue.` : ` ${n} cars, every one for itself.`
-  $('mode-summary').textContent = modeInfo(chosen).summary + sides + (made ? ` ${made.summary}.` : '') + wrapSummary(loadRules().wrap)
+  $('mode-summary').textContent = modeInfo(chosen).summary + sides + (made ? ` ${made.summary}.` : '') + wrapSummary(matchRules().wrap)
 }
 
 // -- wraparound -----------------------------------------------------------------------
@@ -269,22 +331,25 @@ function wrapSummary(value: number): string {
   return ''
 }
 //
-// One of the rules (Settings, Rules), with a switch of its own in the corner
+// One of the rules (the Rules window), with a switch of its own in the corner
 // of the arena's picture, since it changes the arena more than any number.
+// The switch shows the chosen ruleset's; a click changes Current, starting
+// from the chosen ruleset, and puts the ruleset picker on Current.
 
 // Each click is the next of its four values: off, both ways, side to side, top to bottom.
 
 const WRAP_CHIP = ['Wraparound: off', 'Wraparound: both ways', 'Wraparound: side to side', 'Wraparound: top to bottom']
 const wrapToggle = $<HTMLButtonElement>('wrap-toggle')
 function showWrap(): void {
-  const value = loadRules().wrap
+  const value = matchRules().wrap
   wrapToggle.textContent = WRAP_CHIP[value] ?? WRAP_CHIP[0]!
   wrapToggle.setAttribute('aria-pressed', String(value > 0))
 }
 showWrap()
 wrapToggle.addEventListener('click', () => {
-  const rules = loadRules()
+  const rules = matchRules()
   saveRules({ ...rules, wrap: (rules.wrap + 1) % WRAP_CHIP.length })
+  chooseRuleset(CURRENT_RULES)
   showWrap()
   wipeArena()
   showModeSummary()
@@ -492,7 +557,7 @@ function chosenSetup(least = 1): MatchSetup {
   // Two players on one screen are two cars, whatever the picker says.
   const cars = Math.max(least, chosenCars())
   // Every car at random here; beginLocal puts the players in the cars they picked.
-  return normalizeSetup({ arena: choice.load(), mode: modeSelect.value, rules: loadRules(), cars, models: matchModels(0, cars) })
+  return normalizeSetup({ arena: choice.load(), mode: modeSelect.value, rules: matchRules(), cars, models: matchModels(0, cars) })
 }
 
 // -- views and HUDs --------------------------------------------------------------------
@@ -564,7 +629,7 @@ function beginLocal(next: Mode, setup: MatchSetup, keepHands = false): void {
   // The players take the first seats; the computer drives every one after.
   for (let seat = hands.length; seat < state.cars.length; seat += 1) bots.push(createBot(seat))
   paused = false
-  overAt = -1
+  clearEnd()
   timed.clear()
   mountHuds(next === 'attract' ? 0 : next === 'local' ? 2 : 1)
   // The opening count, heard when there is someone to hear it.
@@ -588,7 +653,7 @@ function startMatch(kind: 'local' | 'cpu'): void {
 /** The same match again, from the top: Again on the results, and R in a time trial. */
 function restart(): void {
   if (!lastSetup || (mode !== 'local' && mode !== 'cpu')) return
-  beginLocal(mode, normalizeSetup({ arena: lastSetup.arena, mode: lastSetup.mode, rules: loadRules(), cars: lastSetup.cars }), true)
+  beginLocal(mode, normalizeSetup({ arena: lastSetup.arena, mode: lastSetup.mode, rules: lastSetup.rules, cars: lastSetup.cars }), true)
   show(null)
 }
 
@@ -668,7 +733,7 @@ function ensureSession(): OnlineSession {
         dropHands()
         mode = 'online'
         state = session!.sim
-        overAt = -1
+        clearEnd()
         paused = false
         mountHuds(1)
         layoutViews()
@@ -720,7 +785,7 @@ function openLobby(kind: 'host' | 'join'): void {
   lobbyStatus.textContent = ''
   $<HTMLInputElement>('online-name').value = preferences.get('name')
   const setup = chosenSetup()
-  $('host-arena').textContent = `${modeInfo(setup.mode).name} on ${setup.arena.name}. The other player plays by your rules (Settings, Rules).`
+  $('host-arena').textContent = `${modeInfo(setup.mode).name} on ${setup.arena.name}. The other player plays by your rules (${rulesetSelect.selectedOptions[0]?.textContent ?? 'Rules: Current'}).`
   if (kind === 'join') ensureSession().list()
 }
 
@@ -794,12 +859,20 @@ document.addEventListener('click', (event) => {
     show('garage')
     $('garage-seats').querySelector<HTMLButtonElement>('.picker-arrow.next')?.focus({ preventScroll: true })
   }
-  else if (go === 'settings') {
-    buildRulesTab($('tab-rules'), () => {
-      // Wraparound is a rule with a switch on the menu too.
-      showWrap()
-      showModeSummary()
+  else if (go === 'rules') {
+    buildRulesWindow($('rules-sets'), $('rules-body'), {
+      changed: () => {
+        // The window holds Current: a match by these rules is a match by Current.
+        chooseRuleset(CURRENT_RULES)
+        rulesTouched = true
+        // Wraparound is a rule with a switch on the menu too.
+        showWrap()
+        showModeSummary()
+      },
+      listed: () => fillRulesets(),
     })
+    show('rules')
+  } else if (go === 'settings') {
     buildControlsTab($('tab-controls'))
     buildDisplayTab($('tab-display'))
     show('settings')
@@ -808,9 +881,20 @@ document.addEventListener('click', (event) => {
     show('help')
   } else if (go === 'menu') {
     if (session && mode !== 'online') session.cancel()
+    leaveRules()
     show('menu')
   }
 })
+
+/** Back from the rules window: the picker relisted, and the match behind the menu on the rules it now has. */
+function leaveRules(): void {
+  if ($('rules').hidden) return
+  fillRulesets()
+  showWrap()
+  showModeSummary()
+  if (rulesTouched && mode === 'attract') startAttract()
+  rulesTouched = false
+}
 
 for (const tab of document.querySelectorAll<HTMLButtonElement>('[data-tab]')) {
   tab.addEventListener('click', () => {
@@ -986,8 +1070,9 @@ window.addEventListener('keydown', (event) => {
   }
   if (event.code === 'Escape') {
     if (mode !== 'attract' && $('results').hidden) setPaused(!paused)
-    else if (!$('settings').hidden || !$('help').hidden || !$('lobby').hidden || !$('garage').hidden) {
+    else if (!$('settings').hidden || !$('rules').hidden || !$('help').hidden || !$('lobby').hidden || !$('garage').hidden) {
       if (session && mode !== 'online') session.cancel()
+      leaveRules()
       show('menu')
     }
   } else if (event.code === 'KeyM') {
@@ -1014,7 +1099,7 @@ window.addEventListener('keydown', (event) => {
 
 let overviewHeld = false
 const inMatch = (): boolean => mode !== 'attract' && state !== null && SCREENS.every((id) => $(id).hidden)
-const SCREENS = ['title', 'menu', 'lobby', 'garage', 'settings', 'help', 'pause', 'results'] as const
+const SCREENS = ['title', 'menu', 'lobby', 'garage', 'rules', 'settings', 'help', 'pause', 'results'] as const
 
 function boundToDriving(code: string): boolean {
   const bindings = loadBindings()
@@ -1100,6 +1185,7 @@ const frameCap = createFrameCap({ cap: () => preferences.get('frameCap') })
 createLoop({
   fixedStep: 1 / TPS,
   update() {
+    if (afterglow) return stepAfterglow()
     if (mode === 'online' || !state || paused) return
     if (state.over) return
     step(state, inputsFor(state))
@@ -1128,6 +1214,13 @@ createLoop({
       startAttract()
       return
     }
+    // A real one plays on behind its result: what is drawn from here is the afterglow.
+    const real = current
+    if (real.over && !afterglow) startAfterglow(real)
+    if (afterglow) {
+      current = afterglow
+      blend = glowPart
+    }
     // On the title nothing shows of the match; on the menu it races in the arena box.
     const onTitle = !$('title').hidden
     const onMenu = !$('menu').hidden
@@ -1135,11 +1228,11 @@ createLoop({
       if (onMenu) drawPreview(current, blend, dt)
     } else {
     ctx.setTransform(display.viewport.dpr, 0, 0, display.viewport.dpr, 0, 0)
-    renderer.draw(ctx, current, blend, views, paused ? 0 : dt, {
+    renderer.draw(ctx, current, blend, views, paused ? 0 : dt * (afterglow ? glowSpeed() : 1), {
       zoom: preferences.get('zoom') * (mode === 'attract' ? 0.8 : 1),
-      shake: preferences.get('shake'),
+      shake: preferences.get('shake') && !afterglow,
       minimap: preferences.get('minimap') && mode !== 'attract',
-      volume: muted || mode === 'attract' ? 0 : preferences.get('volume'),
+      volume: muted || mode === 'attract' ? 0 : preferences.get('volume') * (afterglow ? 0.45 : 1),
       overview: overviewHeld && mode !== 'attract',
       engine: preferences.get('engine'),
       view,
@@ -1148,13 +1241,13 @@ createLoop({
     }
     for (let i = 0; i < huds.length; i += 1) {
       const seat = views[i]?.seat ?? i
-      huds[i]!.update(current, seat, '', mode === 'online' ? current.cars[1 - seat]?.name ?? '' : '')
+      huds[i]!.update(real, seat, '', mode === 'online' ? real.cars[1 - seat]?.name ?? '' : '')
     }
-    noteTimes(current)
+    noteTimes(real)
 
-    if (current.over && mode !== 'attract') {
+    if (ended && mode !== 'attract') {
       if (overAt < 0) overAt = performance.now()
-      if (performance.now() - overAt > 1800 && $('results').hidden) showResults(current)
+      if (performance.now() - overAt > 1800 && $('results').hidden) showResults(ended)
     }
 
     frames += 1
@@ -1177,6 +1270,67 @@ createLoop({
   requestFrame: frameCap.request,
   cancelFrame: frameCap.cancel,
 }).start()
+
+// -- the afterglow ------------------------------------------------------------------
+//
+// The finished match, copied and played on for the show behind the results:
+// the cars driven by the computer, the targets and the clock taken away so it
+// never finishes, slow at first and then at full speed. Only this machine
+// sees it; online, the session is left as it finished for the rematch.
+
+/** Slow motion for the first moment of the afterglow, easing back to full speed. */
+const GLOW_SLOW = 0.25
+const GLOW_SLOW_UPDATES = Math.round(1.5 * TPS)
+const GLOW_EASE_UPDATES = Math.round(1.2 * TPS)
+const NEVER = 1e9
+
+function glowSpeed(): number {
+  if (glowAge < GLOW_SLOW_UPDATES) return GLOW_SLOW
+  return Math.min(1, GLOW_SLOW + ((1 - GLOW_SLOW) * (glowAge - GLOW_SLOW_UPDATES)) / GLOW_EASE_UPDATES)
+}
+
+function startAfterglow(over: State): void {
+  ended = over
+  overAt = performance.now()
+  // A copy that shares only what a match never changes: the arena and the cars' tunes.
+  const glow = { ...over } as State
+  restore(glow, snapshot(over))
+  glow.over = false
+  glow.clock = -1
+  glow.overtime = false
+  glow.rules = { ...over.rules, killsToWin: NEVER, collectToWin: NEVER, haulToWin: NEVER, flagsToWin: NEVER, baseScore: NEVER, trialLimit: NEVER }
+  afterglow = glow
+  glowBots = glow.cars.map((car) => createBot(car.seat))
+  glowAge = 0
+  glowPart = 0
+}
+
+function stepAfterglow(): void {
+  const glow = afterglow
+  if (!glow) return
+  glowAge += 1
+  glowPart += glowSpeed()
+  while (glowPart >= 1) {
+    glowPart -= 1
+    step(glow, glowBots.map((bot) => bot.input(glow)))
+    // A time trial's last car home, say: it plays on all the same.
+    if (glow.over) {
+      glow.over = false
+      glow.winner = -1
+    }
+    renderer.capture(glow)
+    renderer.handleEvents(drainEvents(glow).filter((event) => event.type !== 'won' && event.type !== 'count' && event.type !== 'overtime'), glow, views)
+  }
+}
+
+/** A new match, or none: no afterglow, no result. */
+function clearEnd(): void {
+  overAt = -1
+  afterglow = null
+  ended = null
+  glowBots = []
+  stopConfetti()
+}
 
 /**
  * What each side is called on this screen: a seat in a free-for-all, red and
@@ -1226,7 +1380,7 @@ function showTrialResults(current: State): void {
   if (mode === 'online') parts.push('Again asks the other player for a rematch.')
   else if (!boundToDriving('KeyR')) parts.push('R goes again.')
   $('results-note').textContent = parts.join(' ')
-  show('results')
+  presentResults(alone ? 'Time trial' : 'Race over', winner >= 0 || (alone && home.length > 0) ? (alone ? 0 : winner) : -1)
 }
 
 function showResults(current: State): void {
@@ -1255,7 +1409,63 @@ function showResults(current: State): void {
     $('results-score').textContent = current.mode === 'deathmatch' ? `${a.kills} – ${b.kills}` : `${score(0)} – ${score(1)} ${unit} · ${a.kills} – ${b.kills} kills`
   }
   $('results-note').textContent = mode === 'online' ? 'Again asks the other player for a rematch.' : ''
+  presentResults(winner < 0 ? 'Full time' : current.overtime ? 'Sudden death' : 'Match over', winner)
+}
+
+/**
+ * The results box, brought on with a show: a flash, rays turning behind it,
+ * the box slammed down, the title dropped in a letter at a time, and confetti
+ * in the winner's colours. `side` is the winner's side, or -1 for none.
+ */
+function presentResults(kicker: string, side: number): void {
+  const screen = $('results')
+  screen.dataset.side = side === 0 ? 'red' : side === 1 ? 'blue' : side > 1 ? 'gold' : 'none'
+  $('results-kicker').textContent = kicker
+  // The title a letter at a time, each dropping in after the one before.
+  const title = $('results-title')
+  const text = title.textContent ?? ''
+  title.replaceChildren()
+  let i = 0
+  for (const word of text.split(' ')) {
+    const span = document.createElement('span')
+    span.className = 'word'
+    for (const ch of word) {
+      const letter = document.createElement('span')
+      letter.className = 'ch'
+      letter.style.setProperty('--i', String(i))
+      letter.textContent = ch
+      span.append(letter)
+      i += 1
+    }
+    title.append(span, ' ')
+  }
+  title.setAttribute('aria-label', text)
+  // Every animation from the top, however many results there have been.
+  screen.classList.remove('play')
+  void screen.offsetWidth
+  screen.classList.add('play')
   show('results')
+  stopConfetti()
+  if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const css = getComputedStyle(document.documentElement)
+    const token = (name: string) => css.getPropertyValue(name).trim()
+    const colours =
+      side === 0 ? [token('--red'), token('--accent'), token('--ink')]
+      : side === 1 ? [token('--blue'), token('--accent'), token('--ink')]
+      : side > 1 ? [token('--accent'), token('--red'), token('--blue'), token('--ink')]
+      : [token('--muted'), token('--ink')]
+    const box = $('results-panel').getBoundingClientRect()
+    const canvasBox = $('results-confetti').getBoundingClientRect()
+    stopConfetti = celebrate($<HTMLCanvasElement>('results-confetti'), {
+      colours: colours.filter(Boolean),
+      strength: side >= 0 ? 1 : 0.35,
+      from: { x: box.left + box.width / 2 - canvasBox.left, y: box.top + box.height / 2 - canvasBox.top },
+    })
+  }
+  if (!muted) {
+    renderer.sounds.play('boom', 0.5)
+    renderer.sounds.play('score', 0.9)
+  }
 }
 
 // -- start ----------------------------------------------------------------------------------
@@ -1272,7 +1482,7 @@ if (testArena) {
   void renderer.sounds.resume()
   // An arena with gates in it is a course: test it as one, alone.
   const course = testArena.spots.some((spot) => spot.kind === 'gate')
-  beginLocal('cpu', normalizeSetup({ arena: testArena, mode: course ? 'trial' : preferences.get('mode'), rules: loadRules(), cars: course || preferences.get('mode') === 'trial' ? 1 : undefined }))
+  beginLocal('cpu', normalizeSetup({ arena: testArena, mode: course ? 'trial' : preferences.get('mode'), rules: matchRules(), cars: course || preferences.get('mode') === 'trial' ? 1 : undefined }))
   show(null)
   showView()
   toast(`Test drive: ${testArena.name}. Esc, then Back to the editor, when you are done.`, 5000)
