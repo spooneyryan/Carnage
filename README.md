@@ -346,6 +346,28 @@ The 3D views need WebGL 2 and load their part of the game the first time they
 are used; **Shadows in the 3D views** under Display turns the shadows off on a
 machine that struggles with them.
 
+### Two skins
+
+The game has two looks, picked under **Settings, Display, Skin**:
+
+- **Classic**: the dusty arena, as it has always been.
+- **Neon grid**: the same arena at night, drawn in light. The ground is a
+  dark grid and each kind keeps its own colour of line (cyan road, green
+  grass, amber sand, pale ice, purple mud, a pit edged in red), rock and
+  concrete are dark blocks with lit edges, and the cars are black hulls
+  outlined in their side's colour that leave a ribbon of light behind them.
+  Guns fire bolts of light, pickups are icons in hexagons, a barrel is a
+  reactor cell and a crate a data cube, explosions run from white through
+  cyan to magenta, and every sound has a synth counterpart, down to the
+  engines, which whine like electric motors. The menus, the HUD and both 3D
+  views change with it.
+
+A skin changes nothing about the match: every kind of ground, car, weapon
+and pickup is the same thing doing the same job, so each player online picks
+their own, and it can be changed in the middle of a match. Art, sounds and
+effects you made in the workshop are yours in either skin, and a paint job
+from the garage keeps its colours.
+
 ### Rules and rulesets
 
 **Rules**, on the menu between Workshop and Settings, is a window of its
@@ -376,7 +398,7 @@ screen: the result is the match as it finished, and a rematch starts clean.
 ### Settings
 
 **Controls**: click a key to change it. **Display**:
-volume, the engine sound's level (or off), the view (top-down, chase camera or cockpit) and its shadows, camera zoom, screen shake, the minimap, a frame rate cap (60, 90 or
+the skin (Classic or Neon grid), volume, the engine sound's level (or off), the view (top-down, chase camera or cockpit) and its shadows, camera zoom, screen shake, the minimap, a frame rate cap (60, 90 or
 120 a second) and your name online. All of it is kept in the browser.
 
 ## Make it your own

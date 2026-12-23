@@ -32,6 +32,21 @@ Items 9 to 13 are built: see "Built".
 
 Moved out of the list above when they were done.
 
+- **A second skin: Neon grid** (2026-12-23; not from the list). Settings,
+  Display, Skin switches the whole game between Classic and a dark,
+  neon-lit look: every kind of ground, the seven cars, the guns, the
+  thirteen pickups, mines, barrels, crates, flags, zippers and ramps, the
+  bullets, missiles, slicks and blasts, all twenty-one sounds and the
+  engines, the HUD, the menus and both 3D views each have a neon
+  counterpart, and cars leave a ribbon of light. Presentation only: no
+  simulation change, each player online picks their own, and it can change
+  mid-match. Tried in a browser from above and from the chase camera,
+  switching both ways during a match, and on the menu, Settings, garage,
+  editor and workshop pages; the sounds are checked by a test to render and
+  not be silent, but nobody has listened to them. Not done: the editor's
+  flat-colour map and ground swatches keep their own schematic colours (its
+  "game's look" does follow the skin).
+
 - **Grinding, and a close button on Rules** (2026-12-22; not from the list).
   Cars rubbing along each other make a metal-on-metal grind (filtered noise
   with a ringing squeal and a judder, pitched by how fast they slide) and
