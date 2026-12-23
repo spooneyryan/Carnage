@@ -32,6 +32,23 @@ Items 9 to 13 are built: see "Built".
 
 Moved out of the list above when they were done.
 
+- **A Rules window, rulesets, and an end that plays on** (2026-12-22; not
+  from the list). The rules left Settings for a window of their own (the
+  menu's Rules link, between Workshop and Settings), which always edits
+  Current; its top bar saves what it holds under a name, loads Default or a
+  saved ruleset back in, and deletes one. A picker under the mode chooses
+  the rules the next match is played by: Current, Default or a saved one.
+  The end of a match no longer freezes it: a copy plays on behind the
+  results, every car the computer's, with no targets and no clock, a second
+  and a half in slow motion first; the box slams down with a flash, rays in
+  the winner's colour, the title a letter at a time, a shine and confetti
+  (none of the motion with reduced motion asked for). Tried in a browser:
+  a ruleset saved, picked on the menu and played by (one kill to win), the
+  result in red and in blue with the match running on behind at 60 ticks a
+  second, Again and Menu, and deleting the ruleset the menu had picked.
+  Not done: the online lobby does not show the other player which ruleset
+  it is, only the host's name for it.
+
 - **Drift hits** (2026-12-21; not from the list; RULES_VERSION 13). Sliding
   sideways into a car on another side is an attack: up to the `driftDamage`
   rule (50) off them, nothing off the drifter, in place of the ram. It is

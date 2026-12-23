@@ -130,7 +130,7 @@ stays where it is, and is met from the other side too.
 It works on every arena, built-in, generated and your own, in every mode
 and in all three views. The nearest way to something may be across an edge:
 the arrows, the minimap and the computer cars all go by the short way. It is
-one of the rules (Settings, Rules, under Match), so it is remembered, and
+one of the rules (**Rules**, under Match), so it is remembered, and
 online everyone plays by the host's.
 
 ### Ways to win
@@ -138,7 +138,7 @@ online everyone plays by the host's.
 Pick a mode beside the arena. Wrecking the other car matters in all of them:
 a wrecked car drops what it carries and sits out the respawn wait. When the
 clock runs out the higher score wins, and a tie plays on to the next point.
-Every mode's numbers are under **Settings**, Rules.
+Every mode's numbers are in **Rules**.
 
 - **Deathmatch.** First to five kills.
 - **Collect.** Gold tokens turn up on their own spots (or, on an arena
@@ -176,8 +176,8 @@ crates, its own tokens. The other cars are ghosts, seen and driven through.
 Set the cars to **Just you** and the first choice on the menu becomes **Solo
 run**; with more, the rest are computer drivers; **Two players** share the
 screen; online it is the two of you. The fastest car home wins, and the
-others get fifteen seconds after it. Two minutes is the limit (**Settings**,
-Rules, Time trial).
+others get fifteen seconds after it. Two minutes is the limit (**Rules**,
+Time trial).
 
 The time runs from GO, to the hundredth. Your best on each course, by the
 rules it was driven under, is kept on this machine and shown on the menu
@@ -251,8 +251,8 @@ third of a second in. Before that the swing is still building, and after it
 the hit fades. The second is how fast you were going into the drift.
 Sparks fly off your tail while the moment is right, and the hit says
 **PERFECT DRIFT** when you caught it there. A drift hits once; a car knocked
-sideways by a crash is not drifting. The number is under **Settings**,
-Rules, Weapons, "Drift hit"; 0 turns it off and a slide in is only a ram
+sideways by a crash is not drifting. The number is in **Rules**,
+Weapons, "Drift hit"; 0 turns it off and a slide in is only a ram
 again. The computer drivers throw one now and then when they are close
 beside you.
 
@@ -264,8 +264,8 @@ or catch it in another blast and it catches, burns for a moment, and goes up
 too, so a row of barrels goes off one after another. Whoever sets a barrel
 off owns its blast: they get the kill, and like any blast of their own it
 hurts them at half. A barrel stands like rock until then (nudge one and you
-bounce off), and comes back 25 seconds after it blows. Every number is under
-**Settings**, Rules, Barrels. The computer drivers steer round them, and
+bounce off), and comes back 25 seconds after it blows. Every number is in
+**Rules**, Barrels. The computer drivers steer round them, and
 shoot one when you are parked beside it.
 
 ### Zippers and ramps
@@ -274,8 +274,8 @@ A **zipper** is a pad of yellow chevrons. Drive over it and it throws the
 car the way they point, and the engine pulls harder for a second or so
 after. **Lift off the accelerator as you cross it** and it is worth a good
 half more: a bigger kick and a longer burn ("PERFECT ZIP!"). It works from
-any side, so one met sideways shoves you sideways. The kick is **Settings**,
-Rules, Cars.
+any side, so one met sideways shoves you sideways. The kick is in **Rules**,
+Cars.
 
 A **ramp** throws a car into the air, if it is driven up the way its arrow
 points and fast enough to matter: the faster, the higher and further. In the
@@ -343,13 +343,34 @@ The 3D views need WebGL 2 and load their part of the game the first time they
 are used; **Shadows in the 3D views** under Display turns the shadows off on a
 machine that struggles with them.
 
-### Settings
+### Rules and rulesets
 
-**Rules**: nearly every number the game plays by, from the wrecks to win, the
+**Rules**, on the menu between Workshop and Settings, is a window of its
+own: nearly every number the game plays by, from the wrecks to win, the
 time limit and armour to how fast the tank empties, the cars' top speed (up
 to 3×; the extra pays off on tarmac, since grass and dirt hold every car back), how often gas and weapons
-turn up, and each weapon's damage, charges and duration. Online, the host's
-rules are the ones played. **Controls**: click a key to change it. **Display**:
+turn up, and each weapon's damage, charges and duration. A rule that differs
+from the game's own has a dot by it. Online, the host's rules are the ones
+played.
+
+What the window holds is **Current**. Save it under a name and it is a
+**ruleset**; load one (or the game's own) back into the window, or delete
+one, from the bar at the top. On the menu, the picker under the mode says
+which rules the next match is played by: **Current**, **Default** (the
+game's own, whatever the window holds) or any saved ruleset. Changing a rule
+in the window, or clicking the wraparound switch, puts the picker on Current.
+
+### When a match ends
+
+It does not stop. The winning moment plays on in slow motion, and then the
+result slams down over the arena, with the winner's colour in rays behind
+it, a flash and confetti, while the match carries on behind it with every
+car in the computer's hands and nothing left to win. That is only on your
+screen: the result is the match as it finished, and a rematch starts clean.
+
+### Settings
+
+**Controls**: click a key to change it. **Display**:
 volume, the engine sound's level (or off), the view (top-down, chase camera or cockpit) and its shadows, camera zoom, screen shake, the minimap, a frame rate cap (60, 90 or
 120 a second) and your name online. All of it is kept in the browser.
 
